@@ -89,6 +89,14 @@ async function obtenerGrupoOFallar(grupoId) {
   return grupo;
 }
 
+// Los grupos de turno (CU18) se arman solos: no se borran ni se editan a mano,
+// salvo sus responsables (ver editarResponsablesDeTurno).
+function verificarEsPersonalizado(grupo, mensaje) {
+  if (grupo.tipo === 'turno') {
+    throw new AppError(400, mensaje, 'GRUPO_DE_TURNO');
+  }
+}
+
 /*Permiso para editar o borrar un grupo:
  un administrador o superadmin puede con cualquier grupo; staff y tutor solo con los que son responsables.*/
 async function verificarPuedeGestionar(grupoId, usuarioActual) {
@@ -115,12 +123,13 @@ async function verificarPuedeVer(grupoId, usuarioActual) {
 
 //Un administrador o superadmin ve todos los grupos; el resto, solo los grupos donde está.
  
-async function listarGrupos({ pagina, limite, buscar }, usuarioActual) {
+async function listarGrupos({ pagina, limite, buscar, tipo }, usuarioActual) {
   const soloDelUsuario = ROLES_ADMINISTRADORES.includes(usuarioActual.rol) ? null : usuarioActual.id;
 
   const { grupos, total } = await grupoRepository.listar({
     soloDelUsuario,
     buscar,
+    tipo,
     limite,
     offset: (pagina - 1) * limite, // página 1 -> salta 0, página 2 -> salta 20, etc.
   });
@@ -138,18 +147,40 @@ async function listarGrupos({ pagina, limite, buscar }, usuarioActual) {
 
 // DETALLE
 
-async function obtenerGrupo(grupoId, usuarioActual) {
-  const grupo = await obtenerGrupoOFallar(grupoId);
-  await verificarPuedeVer(grupoId, usuarioActual);
-
-  const personas = await grupoRepository.buscarIntegrantes(grupoId);
-
-  
+async function armarDetalle(grupo) {
+  const personas = await grupoRepository.buscarIntegrantes(grupo.id);
   const sinMarca = ({ es_responsable, ...persona }) => persona;
   return {
     ...grupo,
     responsables: personas.filter((p) => p.es_responsable).map(sinMarca),
     integrantes: personas.filter((p) => !p.es_responsable).map(sinMarca),
+  };
+}
+
+async function obtenerGrupo(grupoId, usuarioActual) {
+  const grupo = await obtenerGrupoOFallar(grupoId);
+  await verificarPuedeVer(grupoId, usuarioActual);
+  return armarDetalle(grupo);
+}
+
+/* Personas del grupo, paginadas y con buscador, para la pantalla de detalle.
+ Lo puede ver quien puede ver el grupo. */
+async function listarPersonasDelGrupo(grupoId, { pagina, limite, buscar }, usuarioActual) {
+  const grupo = await obtenerGrupoOFallar(grupoId);
+  await verificarPuedeVer(grupoId, usuarioActual);
+
+  const { personas, total } = await grupoRepository.listarPersonas({
+    grupoId,
+    buscar,
+    limite,
+    offset: (pagina - 1) * limite,
+  });
+
+  // Datos básicos del grupo para el encabezado de la pantalla (sin sus personas).
+  return {
+    grupo: { id: grupo.id, nombre: grupo.nombre, descripcion: grupo.descripcion, tipo: grupo.tipo },
+    personas,
+    paginacion: { pagina, limite, total, totalPaginas: Math.ceil(total / limite) },
   };
 }
 
@@ -199,8 +230,12 @@ async function crearGrupo(datos, creadoPorId) {
 async function editarGrupo(grupoId, datos, usuarioActual) {
   const { nombre, descripcion } = datos;
 
-  // 1. El grupo tiene que existir (y no estar dado de baja)
-  await obtenerGrupoOFallar(grupoId);
+  // 1. El grupo tiene que existir (y no estar dado de baja) y ser personalizado
+  const grupo = await obtenerGrupoOFallar(grupoId);
+  verificarEsPersonalizado(
+    grupo,
+    'En un grupo de turno solo se pueden cambiar los responsables',
+  );
 
   // 2. Permisos
   await verificarPuedeGestionar(grupoId, usuarioActual);
@@ -242,7 +277,8 @@ async function editarGrupo(grupoId, datos, usuarioActual) {
 // BORRAR 
 
 async function borrarGrupo(grupoId, usuarioActual) {
-  await obtenerGrupoOFallar(grupoId);
+  const grupo = await obtenerGrupoOFallar(grupoId);
+  verificarEsPersonalizado(grupo, 'Los grupos de turno no se pueden eliminar');
   await verificarPuedeGestionar(grupoId, usuarioActual);
 
   const dadoDeBaja = await grupoRepository.darDeBaja(grupoId);
@@ -252,8 +288,55 @@ async function borrarGrupo(grupoId, usuarioActual) {
   }
 }
 
+// RESPONSABLES DE UN GRUPO DE TURNO (CU18)
+
+/* En un grupo de turno solo se cambian los responsables. Pueden serlo los
+ trabajadores que están en el turno, y se puede mantener a quien ya era
+ responsable (por ejemplo, quien creó el turno aunque no esté en él). */
+async function editarResponsablesDeTurno(grupoId, responsables, usuarioActual) {
+  const grupo = await obtenerGrupoOFallar(grupoId);
+  if (grupo.tipo !== 'turno') {
+    throw new AppError(
+      400,
+      'Solo en los grupos de turno se editan únicamente los responsables',
+      'NO_ES_GRUPO_DE_TURNO',
+    );
+  }
+  await verificarPuedeGestionar(grupoId, usuarioActual);
+
+  // Las personas del grupo son los usuarios del turno más los responsables actuales.
+  const personas = await grupoRepository.buscarIntegrantes(grupoId);
+  const porId = new Map(personas.map((p) => [p.id, p]));
+  const noPermitidos = responsables.filter((id) => {
+    const persona = porId.get(id);
+    if (!persona) return true;
+    return !persona.es_responsable && !ROLES_RESPONSABLE.includes(persona.rol);
+  });
+  if (noPermitidos.length > 0) {
+    throw new AppError(
+      400,
+      `Solo pueden ser responsables los trabajadores que están en el turno: ${noPermitidos.join(', ')}`,
+      'RESPONSABLE_FUERA_DEL_TURNO',
+    );
+  }
+
+  const actualizado = await grupoRepository.actualizarResponsablesDeTurno(
+    grupoId,
+    grupo.turnoId,
+    responsables,
+  );
+  if (!actualizado) {
+    throw new AppError(404, 'El grupo no existe', 'GRUPO_NO_ENCONTRADO');
+  }
+
+  // Sin volver a chequear permisos: quien editó pudo sacarse a sí mismo del grupo.
+  return armarDetalle(grupo);
+}
+
 module.exports = {
   ROLES_RESPONSABLE,
+  listarPersonasDelGrupo,
+  editarResponsablesDeTurno,
   listarGrupos,
   obtenerGrupo,
   listarUsuariosDisponibles,

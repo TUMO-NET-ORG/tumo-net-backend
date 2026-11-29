@@ -81,3 +81,15 @@ describe('requerirRol (RF8)', () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe('cuerpo que no es un JSON válido', () => {
+  test('responde 400 JSON_INVALIDO (no 500)', async () => {
+    const res = await request(app)
+      .post('/api/v1/usuarios/alta')
+      .set('Content-Type', 'application/json')
+      .send('{ "nombre": "Ana", "turnos": [, ] }');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('JSON_INVALIDO');
+  });
+});

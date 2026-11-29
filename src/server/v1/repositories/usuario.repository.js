@@ -1,5 +1,6 @@
 const pool = require('../../../config/db');
 const grupoRepository = require('./grupo.repository');
+const turnoRepository = require('./turno.repository');
 
 // Datos del usuario que se pueden devolver al cliente (sin hash ni contadores).
 const COLUMNAS_PUBLICAS = `
@@ -72,6 +73,7 @@ async function crearConVerificacion(usuario, codigoHash, fechaExpiracion) {
        ) VALUES (?, ?, ?)`,
       [resultado.insertId, codigoHash, fechaExpiracion],
     );
+    await turnoRepository.reemplazarDeUsuario(conexion, resultado.insertId, usuario.turnos ?? []);
 
     const usuarioCreado = await buscarPublicoPorId(conexion, resultado.insertId);
 
@@ -114,27 +116,49 @@ async function crear(usuario) {
 }
 
 async function crearPendientePorAdmin(usuario) {
-  const [resultado] = await pool.execute(
-    `INSERT INTO usuarios (
-       nombre, apellido, documento, email, password_hash,
-       fecha_nacimiento, foto_url, url_portfolio, id_rol, id_estado,
-       debe_cambiar_password
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-    [
-      usuario.nombre,
-      usuario.apellido,
-      usuario.documento,
-      usuario.email,
-      usuario.passwordHash,
-      usuario.fechaNacimiento ?? null,
-      usuario.fotoUrl ?? null,
-      usuario.urlPortfolio ?? null,
-      usuario.idRol,
-      usuario.idEstado,
-    ],
-  );
+  const conexion = await pool.getConnection();
 
-  return buscarPublicoPorId(pool, resultado.insertId);
+  try {
+    await conexion.beginTransaction();
+
+    const [resultado] = await conexion.execute(
+      `INSERT INTO usuarios (
+         nombre, apellido, documento, email, password_hash,
+         fecha_nacimiento, foto_url, url_portfolio, id_rol, id_estado,
+         debe_cambiar_password
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      [
+        usuario.nombre,
+        usuario.apellido,
+        usuario.documento,
+        usuario.email,
+        usuario.passwordHash,
+        usuario.fechaNacimiento ?? null,
+        usuario.fotoUrl ?? null,
+        usuario.urlPortfolio ?? null,
+        usuario.idRol,
+        usuario.idEstado,
+      ],
+    );
+    await turnoRepository.reemplazarDeUsuario(conexion, resultado.insertId, usuario.turnos ?? []);
+    // Invitación para que la persona defina su contraseña: en la misma
+    // transacción, así nunca queda un usuario pendiente sin invitación.
+    await conexion.execute(
+      `INSERT INTO token_recuperacion (usuario_id, token_hash, tipo, fecha_expiracion)
+       VALUES (?, ?, 'invitacion', ?)`,
+      [resultado.insertId, usuario.invitacion.tokenHash, usuario.invitacion.fechaExpiracion],
+    );
+
+    const usuarioCreado = await buscarPublicoPorId(conexion, resultado.insertId);
+
+    await conexion.commit();
+    return usuarioCreado;
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
 }
 
 async function buscarPorId(id) {
@@ -154,21 +178,40 @@ const COLUMNAS_EDITABLES = {
   idRol: 'id_rol',
 };
 
-async function actualizar(id, cambios) {
+// `turnos` es opcional: si viene, el usuario queda exactamente con esos turnos
+// (en la misma transacción que el resto de los cambios).
+async function actualizar(id, cambios, turnos) {
   const campos = Object.keys(cambios).filter(
     (campo) => COLUMNAS_EDITABLES[campo] && cambios[campo] !== undefined,
   );
-
-  if (campos.length > 0) {
-    await pool.execute(
-      `UPDATE usuarios
+  const sentenciaUpdate = `UPDATE usuarios
        SET ${campos.map((campo) => `${COLUMNAS_EDITABLES[campo]} = ?`).join(', ')}
-       WHERE id = ?`,
-      [...campos.map((campo) => cambios[campo]), id],
-    );
+       WHERE id = ?`;
+  const valoresUpdate = [...campos.map((campo) => cambios[campo]), id];
+
+  if (turnos === undefined) {
+    if (campos.length > 0) {
+      await pool.execute(sentenciaUpdate, valoresUpdate);
+    }
+    return buscarPublicoPorId(pool, id);
   }
 
-  return buscarPublicoPorId(pool, id);
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+    if (campos.length > 0) {
+      await conexion.execute(sentenciaUpdate, valoresUpdate);
+    }
+    await turnoRepository.reemplazarDeUsuario(conexion, id, turnos);
+    const usuario = await buscarPublicoPorId(conexion, id);
+    await conexion.commit();
+    return usuario;
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
 }
 
 // Escapa los comodines de LIKE para que la búsqueda sea literal.
@@ -178,7 +221,7 @@ function escaparLike(texto) {
 
 // CU01 (flujo principal, paso 2): listado paginado con búsqueda y filtros.
 // Sin filtro de estado se excluyen los usuarios dados de baja (baja lógica).
-async function listar({ busqueda, rol, estado, limite, offset }) {
+async function listar({ busqueda, rol, estado, turnos = [], limite, offset }) {
   const condiciones = [];
   const parametros = [];
 
@@ -201,6 +244,15 @@ async function listar({ busqueda, rol, estado, limite, offset }) {
         OR CONCAT(u.nombre, ' ', u.apellido) LIKE ? OR u.email LIKE ?)`,
     );
     parametros.push(patron, patron, patron, patron);
+  }
+
+  // CU18: usuarios que están en al menos uno de los turnos indicados.
+  if (turnos.length > 0) {
+    condiciones.push(
+      `EXISTS (SELECT 1 FROM usuario_turnos ut
+                WHERE ut.usuario_id = u.id AND ut.turno_id IN (?))`,
+    );
+    parametros.push(turnos);
   }
 
   const where = `WHERE ${condiciones.join(' AND ')}`;

@@ -4,6 +4,8 @@ const {
   editarGrupoSchema,
   idGrupoSchema,
   listarGruposSchema,
+  responsablesSchema,
+  listarPersonasSchema,
 } = require('../validators/grupo.validator');
 const {
   listarGrupos: listarGruposService,
@@ -12,6 +14,8 @@ const {
   crearGrupo: crearGrupoService,
   editarGrupo: editarGrupoService,
   borrarGrupo: borrarGrupoService,
+  editarResponsablesDeTurno: editarResponsablesDeTurnoService,
+  listarPersonasDelGrupo: listarPersonasDelGrupoService,
 } = require('../services/grupo.service');
 const { responderDatosInvalidos } = require('../utils/respuesta');
 
@@ -79,6 +83,52 @@ async function editarGrupo(req, res) {
   return res.status(200).json({ grupo });
 }
 
+// PUT /api/v1/grupos/:id/responsables (solo grupos de turno, CU18)
+async function editarResponsables(req, res) {
+  const validacionId = idGrupoSchema.validate(req.params);
+  if (validacionId.error) {
+    return responderDatosInvalidos(res, validacionId.error);
+  }
+
+  const validacion = responsablesSchema.validate(req.body ?? {}, {
+    abortEarly: false,
+    stripUnknown: true,
+  });
+  if (validacion.error) {
+    return responderDatosInvalidos(res, validacion.error);
+  }
+
+  const grupo = await editarResponsablesDeTurnoService(
+    validacionId.value.id,
+    validacion.value.responsables,
+    req.usuario,
+  );
+  return res.status(200).json({ grupo });
+}
+
+// GET /api/v1/grupos/:id/personas?pagina=1&limite=20&buscar=texto
+async function listarPersonas(req, res) {
+  const validacionId = idGrupoSchema.validate(req.params);
+  if (validacionId.error) {
+    return responderDatosInvalidos(res, validacionId.error);
+  }
+
+  const validacion = listarPersonasSchema.validate(req.query, {
+    abortEarly: false,
+    stripUnknown: true,
+  });
+  if (validacion.error) {
+    return responderDatosInvalidos(res, validacion.error);
+  }
+
+  const resultado = await listarPersonasDelGrupoService(
+    validacionId.value.id,
+    validacion.value,
+    req.usuario,
+  );
+  return res.status(200).json(resultado); // { grupo, personas, paginacion }
+}
+
 // DELETE /api/v1/grupos/:id
 async function borrarGrupo(req, res) {
   const validacionId = idGrupoSchema.validate(req.params);
@@ -96,5 +146,7 @@ module.exports = {
   listarUsuariosDisponibles,
   crearGrupo,
   editarGrupo,
+  editarResponsables,
+  listarPersonas,
   borrarGrupo,
 };

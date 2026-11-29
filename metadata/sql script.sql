@@ -4,6 +4,8 @@ use tumo_net;
 
 drop table if exists grupo_integrantes;
 drop table if exists grupos;
+drop table if exists usuario_turnos;
+drop table if exists turnos;
 drop table if exists token_recuperacion;
 drop table if exists verificacion_email;
 drop table if exists usuarios;
@@ -131,3 +133,36 @@ create table grupo_integrantes (
   constraint fk_grupo_integrantes_usuario foreign key (usuario_id)
     references usuarios (id)
 ) engine=innodb default charset=utf8mb4 collate=utf8mb4_unicode_ci;
+
+-- CU18: turnos (por ahora sin vínculos). Ej.: G1 - Martes y jueves de 17 a 19.
+create table turnos (
+  id int unsigned auto_increment primary key,
+  referencia varchar(20) not null,
+  nombre varchar(100) not null,
+  creado_por int unsigned not null,
+  fecha_creacion datetime not null default current_timestamp,
+  unique key uk_turno_referencia (referencia),
+  constraint fk_turno_creado_por foreign key (creado_por) references usuarios (id)
+) engine=innodb default charset=utf8mb4 collate=utf8mb4_unicode_ci;
+
+-- CU18: turnos de cada usuario (alumno: exactamente uno; trabajador: cero o más).
+create table usuario_turnos (
+  usuario_id int unsigned not null,
+  turno_id int unsigned not null,
+  fecha_alta datetime not null default current_timestamp,
+  primary key (usuario_id, turno_id),
+  index idx_usuario_turnos_turno (turno_id),
+  constraint fk_usuario_turnos_usuario foreign key (usuario_id)
+    references usuarios (id) on delete cascade,
+  constraint fk_usuario_turnos_turno foreign key (turno_id)
+    references turnos (id)
+) engine=innodb default charset=utf8mb4 collate=utf8mb4_unicode_ci;
+
+-- CU18: grupos de tipo turno (uno por turno; solo se editan sus responsables).
+-- Va al final porque necesita la tabla turnos.
+alter table grupos
+  modify nombre varchar(150) not null,
+  add column tipo varchar(20) not null default 'personalizado',
+  add column turno_id int unsigned null,
+  add unique key uk_grupo_turno (turno_id),
+  add constraint fk_grupo_turno foreign key (turno_id) references turnos (id);

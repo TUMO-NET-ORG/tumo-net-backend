@@ -2,6 +2,7 @@
 // controladores, servicios y middlewares reales. Solo se reemplazan la base
 // de datos (repositorios) y el envío de correos.
 jest.mock('../../src/server/v1/repositories/auth.repository');
+jest.mock('../../src/server/v1/repositories/turno.repository');
 jest.mock('../../src/server/v1/repositories/usuario.repository');
 jest.mock('../../src/server/v1/services/mail.service');
 
@@ -12,6 +13,13 @@ const app = require('../../src/app');
 const authRepository = require('../../src/server/v1/repositories/auth.repository');
 const usuarioRepository = require('../../src/server/v1/repositories/usuario.repository');
 const mailService = require('../../src/server/v1/services/mail.service');
+
+
+const turnoRepositoryMock = require('../../src/server/v1/repositories/turno.repository');
+beforeEach(() => {
+  turnoRepositoryMock.buscarIdsExistentes.mockImplementation(async (ids) => ids);
+  turnoRepositoryMock.listarDeUsuario.mockResolvedValue([]);
+});
 
 const PASSWORD = 'Contrasena123';
 let passwordHash;
@@ -270,7 +278,18 @@ describe('registro: POST /api/v1/usuarios/alta (CU05 2.a / 2.b)', () => {
     password: 'Contrasena123',
     aceptaTerminos: true,
     versionTerminos: '1.0',
+    turnoId: 1,
   };
+
+  test('400 si no elige un turno', async () => {
+    const { turnoId, ...sinTurno } = datos;
+
+    const res = await request(app).post('/api/v1/usuarios/alta').send(sinTurno);
+
+    expect(res.status).toBe(400);
+    expect(res.body.detalles.map((d) => d.campo)).toContain('turnoId');
+    expect(usuarioRepository.crearConVerificacion).not.toHaveBeenCalled();
+  });
 
   test('202: crea el usuario pendiente de verificación y envía el código', async () => {
     usuarioRepository.buscarIdsPorCodigo.mockResolvedValue({ id_rol: 2, id_estado: 4 });
