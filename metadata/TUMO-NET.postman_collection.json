@@ -129,6 +129,22 @@
 		{
 			"key": "grupo_nombre_2",
 			"value": ""
+		},
+		{
+			"key": "palabra",
+			"value": ""
+		},
+		{
+			"key": "palabra_id",
+			"value": ""
+		},
+		{
+			"key": "palabra_2",
+			"value": ""
+		},
+		{
+			"key": "palabra_2_id",
+			"value": ""
 		}
 	],
 	"item": [
@@ -5585,6 +5601,1161 @@
 									"  const ids = pm.response.json().grupos.map((g) => g.id);",
 									"  pm.expect(ids).to.not.include(Number(pm.collectionVariables.get('grupo_id')));",
 									"});"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "palabras inapropiadas",
+			"description": "CU04. Ejecutar antes \"auth / login administrador\" y \"auth / login\" (usuario sin rol administrador).",
+			"item": [
+				{
+					"name": "alta por administrador (201)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"{{palabra}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "Ejecutar antes \"auth / login administrador\"."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.collectionVariables.set('palabra', `palabrota${Date.now()}`);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 201', function () { pm.response.to.have.status(201); });",
+									"const { palabra } = pm.response.json();",
+									"pm.test('devuelve la palabra en minúsculas', function () {",
+									"  pm.expect(palabra.palabra).to.eql(pm.collectionVariables.get('palabra').toLowerCase());",
+									"});",
+									"if (pm.response.code === 201) pm.collectionVariables.set('palabra_id', palabra.id);"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alta - palabra repetida (409)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"{{palabra}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 409', function () { pm.response.to.have.status(409); });",
+									"pm.test('error PALABRA_YA_EXISTE', function () { pm.expect(pm.response.json().error).to.eql('PALABRA_YA_EXISTE'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alta - repetida con mayúsculas y espacios (409)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"  {{palabra}}  \"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"const p = pm.collectionVariables.get('palabra');",
+									"pm.variables.set('palabra', p.toUpperCase());"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 409', function () { pm.response.to.have.status(409); });",
+									"pm.test('error PALABRA_YA_EXISTE', function () { pm.expect(pm.response.json().error).to.eql('PALABRA_YA_EXISTE'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alta - palabra vacía (400)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"   \"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 400', function () { pm.response.to.have.status(400); });",
+									"pm.test('error DATOS_INVALIDOS', function () { pm.expect(pm.response.json().error).to.eql('DATOS_INVALIDOS'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alta - sin token (401)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"sintoken\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "noauth"
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 401', function () { pm.response.to.have.status(401); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alta - usuario sin rol administrador (403)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"sinpermiso\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "Usa el token de \"auth / login\" (usuario que no es administrador)."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 403', function () { pm.response.to.have.status(403); });",
+									"pm.test('error SIN_PERMISO', function () { pm.expect(pm.response.json().error).to.eql('SIN_PERMISO'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "listar",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"const r = pm.response.json();",
+									"pm.test('devuelve palabras y paginacion', function () {",
+									"  pm.expect(r.palabras).to.be.an('array');",
+									"  pm.expect(r.paginacion).to.have.property('totalPaginas');",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "listar - buscar",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas?buscar={{palabra}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							],
+							"query": [
+								{
+									"key": "buscar",
+									"value": "{{palabra}}"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"pm.test('encuentra la palabra creada', function () {",
+									"  const ids = pm.response.json().palabras.map((p) => p.id);",
+									"  pm.expect(ids).to.include(Number(pm.collectionVariables.get('palabra_id')));",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "listar - usuario sin rol administrador (403)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 403', function () { pm.response.to.have.status(403); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "ver una palabra",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/{{palabra_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"{{palabra_id}}"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "preparar - segunda palabra (201)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"{{palabra_2}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.collectionVariables.set('palabra_2', `otrapalabrota${Date.now()}`);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 201', function () { pm.response.to.have.status(201); });",
+									"pm.collectionVariables.set('palabra_2_id', pm.response.json().palabra.id);"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "editar (200)",
+					"request": {
+						"method": "PUT",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/{{palabra_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"{{palabra_id}}"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"{{palabra}}-editada\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"pm.test('quedó modificada', function () {",
+									"  pm.expect(pm.response.json().palabra.palabra).to.include('-editada');",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "editar - repetida (409)",
+					"request": {
+						"method": "PUT",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/{{palabra_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"{{palabra_id}}"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"{{palabra_2}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 409', function () { pm.response.to.have.status(409); });",
+									"pm.test('error PALABRA_YA_EXISTE', function () { pm.expect(pm.response.json().error).to.eql('PALABRA_YA_EXISTE'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "editar - vacía (400)",
+					"request": {
+						"method": "PUT",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/{{palabra_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"{{palabra_id}}"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 400', function () { pm.response.to.have.status(400); });",
+									"pm.test('error DATOS_INVALIDOS', function () { pm.expect(pm.response.json().error).to.eql('DATOS_INVALIDOS'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "editar - inexistente (404)",
+					"request": {
+						"method": "PUT",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/999999",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"999999"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"noexiste\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 404', function () { pm.response.to.have.status(404); });",
+									"pm.test('error PALABRA_NO_ENCONTRADA', function () { pm.expect(pm.response.json().error).to.eql('PALABRA_NO_ENCONTRADA'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "editar - usuario sin rol administrador (403)",
+					"request": {
+						"method": "PUT",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/{{palabra_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"{{palabra_id}}"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"palabra\": \"sinpermiso\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 403', function () { pm.response.to.have.status(403); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "verificar texto con palabra inapropiada",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/verificar",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"verificar"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"texto\": \"Esto tiene {{palabra_2}} en el medio\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.variables.set('palabra_2', pm.collectionVariables.get('palabra_2').toUpperCase());"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"pm.test('detecta la palabra', function () {",
+									"  pm.expect(pm.response.json().palabrasDetectadas).to.include(pm.collectionVariables.get('palabra_2'));",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "verificar texto limpio",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/verificar",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"verificar"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"texto\": \"Hoy aprendimos robótica\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"pm.test('no detecta palabras', function () {",
+									"  pm.expect(pm.response.json().palabrasDetectadas).to.eql([]);",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "crear publicación con palabra inapropiada (400)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/publicaciones",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"publicaciones"
+							]
+						},
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "texto",
+									"value": "Una publicación con {{palabra_2}}",
+									"type": "text"
+								},
+								{
+									"key": "disciplina_id",
+									"value": "1",
+									"type": "text"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "CU04-Advertir: la publicación se rechaza e informa las palabras encontradas."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 400', function () { pm.response.to.have.status(400); });",
+									"pm.test('error CONTENIDO_INAPROPIADO', function () { pm.expect(pm.response.json().error).to.eql('CONTENIDO_INAPROPIADO'); });",
+									"pm.test('informa las palabras', function () {",
+									"  pm.expect(pm.response.json().palabras).to.include(pm.collectionVariables.get('palabra_2'));",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "eliminar - usuario sin rol administrador (403)",
+					"request": {
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/{{palabra_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"{{palabra_id}}"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 403', function () { pm.response.to.have.status(403); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "eliminar (204)",
+					"request": {
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/{{palabra_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"{{palabra_id}}"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 204', function () { pm.response.to.have.status(204); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "eliminar - inexistente (404)",
+					"request": {
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/{{palabra_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"{{palabra_id}}"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "La palabra ya se eliminó en el paso anterior."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 404', function () { pm.response.to.have.status(404); });",
+									"pm.test('error PALABRA_NO_ENCONTRADA', function () { pm.expect(pm.response.json().error).to.eql('PALABRA_NO_ENCONTRADA'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "limpiar - eliminar segunda palabra (204)",
+					"request": {
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/palabras-inapropiadas/{{palabra_2_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"palabras-inapropiadas",
+								"{{palabra_2_id}}"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 204', function () { pm.response.to.have.status(204); });"
 								]
 							}
 						}

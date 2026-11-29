@@ -2,6 +2,7 @@
 
 use tumo_net;
 
+drop table if exists palabras_inapropiadas;
 drop table if exists grupo_integrantes;
 drop table if exists grupos;
 drop table if exists token_recuperacion;
@@ -130,4 +131,16 @@ create table grupo_integrantes (
     references grupos (id) on delete cascade,
   constraint fk_grupo_integrantes_usuario foreign key (usuario_id)
     references usuarios (id)
+) engine=innodb default charset=utf8mb4 collate=utf8mb4_unicode_ci;
+
+-- CU04: palabras inapropiadas (ver migrations/009_palabras_inapropiadas.sql)
+create table palabras_inapropiadas (
+  id int unsigned auto_increment primary key,
+  -- spanish_ci: ignora mayúsculas y tildes, pero distingue la ñ ("año" <> "ano")
+  palabra varchar(100) collate utf8mb4_spanish_ci not null,
+  creado_por int unsigned not null,
+  fecha_creacion datetime not null default current_timestamp,
+  fecha_modificacion datetime null on update current_timestamp,
+  unique key uk_palabra_inapropiada (palabra),
+  constraint fk_palabra_creado_por foreign key (creado_por) references usuarios (id)
 ) engine=innodb default charset=utf8mb4 collate=utf8mb4_unicode_ci;
