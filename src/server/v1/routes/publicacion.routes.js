@@ -35,5 +35,7 @@ const router = express.Router();
 router.get('/disciplinas', autenticar, publicacionController.listarDisciplinas);
 router.get('/', autenticar, publicacionController.listarPublicaciones);
 router.post('/', autenticar, upload.array('imagenes', 10), publicacionController.crearPublicacion);
+router.put('/:id', autenticar, upload.array('imagenes', 10), publicacionController.editarPublicacion);
+router.delete('/:id', autenticar, publicacionController.darDeBajaPublicacion);
 
 module.exports = router;

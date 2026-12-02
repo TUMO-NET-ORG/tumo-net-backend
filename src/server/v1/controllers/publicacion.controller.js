@@ -1,5 +1,7 @@
 const {
   crearPublicacionSchema,
+  editarPublicacionSchema,
+  idPublicacionSchema,
   listarPublicacionesSchema,
 } = require('../validators/publicacion.validator');
 const publicacionService = require('../services/publicacion.service');
@@ -18,7 +20,10 @@ async function listarPublicaciones(req, res) {
   if (validacion.error) {
     return responderDatosInvalidos(res, validacion.error);
   }
-  const resultado = await publicacionService.listarPublicaciones(validacion.value);
+  const resultado = await publicacionService.listarPublicaciones(
+    validacion.value,
+    req.usuario,
+  );
   return res.status(200).json(resultado);
 }
 
@@ -42,4 +47,59 @@ async function crearPublicacion(req, res) {
   return res.status(201).json({ publicacion });
 }
 
-module.exports = { listarDisciplinas, listarPublicaciones, crearPublicacion };
+async function editarPublicacion(req, res) {
+  const validacionId = idPublicacionSchema.validate(req.params);
+  if (validacionId.error) {
+    await publicacionService.borrarArchivosSubidos(req.files);
+    return responderDatosInvalidos(res, validacionId.error);
+  }
+
+  let imagenesEliminar = req.body.imagenes_eliminar || [];
+  if (typeof imagenesEliminar === 'string') {
+    try {
+      imagenesEliminar = JSON.parse(imagenesEliminar);
+    } catch {
+      imagenesEliminar = req.body.imagenes_eliminar;
+    }
+  }
+
+  const validacion = editarPublicacionSchema.validate({
+    ...req.body,
+    imagenes_eliminar: imagenesEliminar,
+  }, {
+    abortEarly: false,
+    stripUnknown: true,
+  });
+  if (validacion.error) {
+    await publicacionService.borrarArchivosSubidos(req.files);
+    return responderDatosInvalidos(res, validacion.error);
+  }
+
+  const publicacion = await publicacionService.editarPublicacion(
+    validacionId.value.id,
+    validacion.value,
+    req.usuario.id,
+    req.files || [],
+  );
+  return res.status(200).json({ publicacion });
+}
+
+async function darDeBajaPublicacion(req, res) {
+  const validacionId = idPublicacionSchema.validate(req.params);
+  if (validacionId.error) {
+    return responderDatosInvalidos(res, validacionId.error);
+  }
+  await publicacionService.darDeBajaPublicacion(
+    validacionId.value.id,
+    req.usuario.id,
+  );
+  return res.status(204).send();
+}
+
+module.exports = {
+  listarDisciplinas,
+  listarPublicaciones,
+  crearPublicacion,
+  editarPublicacion,
+  darDeBajaPublicacion,
+};

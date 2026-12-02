@@ -15,9 +15,9 @@ async function buscarDisciplina(disciplinaId) {
   return filas[0] ?? null;
 }
 
-async function listar({ pagina, limite, disciplina }) {
-  const condiciones = ['p.activo = 1'];
-  const parametros = [];
+async function listar({ pagina, limite, disciplina, estado }) {
+  const condiciones = ['p.activo = ?'];
+  const parametros = [estado === 'dadas_de_baja' ? 0 : 1];
 
   if (disciplina) {
     condiciones.push('d.codigo = ?');
@@ -29,11 +29,15 @@ async function listar({ pagina, limite, disciplina }) {
 
   const [publicaciones] = await pool.query(
     `SELECT p.id, p.usuario_id, p.texto, p.enlace_url, p.fecha_creacion,
+            p.fecha_eliminacion, p.eliminado_por,
             u.nombre AS autor_nombre, u.apellido AS autor_apellido,
+            eliminador.nombre AS eliminador_nombre,
+            eliminador.apellido AS eliminador_apellido,
             d.id AS disciplina_id, d.codigo AS disciplina_codigo,
             d.nombre AS disciplina_nombre
        FROM publicaciones p
        JOIN usuarios u ON u.id = p.usuario_id
+       LEFT JOIN usuarios eliminador ON eliminador.id = p.eliminado_por
        JOIN disciplinas d ON d.id = p.disciplina_id
       WHERE ${where}
       ORDER BY p.fecha_creacion DESC, p.id DESC
@@ -83,6 +87,105 @@ async function listar({ pagina, limite, disciplina }) {
     })),
     total,
   };
+}
+
+async function buscarParaGestionar(publicacionId) {
+  const [[publicacion]] = await pool.execute(
+    `SELECT id, usuario_id, disciplina_id, texto, enlace_url, activo
+       FROM publicaciones
+      WHERE id = ?`,
+    [publicacionId],
+  );
+  if (!publicacion) return null;
+
+  const [imagenes] = await pool.execute(
+    `SELECT id, nombre_archivo, url, tipo_mime, tamanio
+       FROM publicacion_imagenes
+      WHERE publicacion_id = ?
+      ORDER BY id`,
+    [publicacionId],
+  );
+  return { ...publicacion, imagenes };
+}
+
+async function editar({
+  publicacionId,
+  usuarioId,
+  disciplinaId,
+  texto,
+  enlaceUrl,
+  imagenesEliminar,
+  archivos,
+}) {
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+    const [[publicacion]] = await conexion.execute(
+      `SELECT id FROM publicaciones
+        WHERE id = ? AND usuario_id = ? AND activo = 1
+        FOR UPDATE`,
+      [publicacionId, usuarioId],
+    );
+    if (!publicacion) {
+      await conexion.rollback();
+      return null;
+    }
+
+    await conexion.execute(
+      `UPDATE publicaciones
+          SET disciplina_id = ?, texto = ?, enlace_url = ?
+        WHERE id = ?`,
+      [disciplinaId, texto, enlaceUrl, publicacionId],
+    );
+
+    let imagenesQuitadas = [];
+    if (imagenesEliminar.length > 0) {
+      const [imagenes] = await conexion.query(
+        `SELECT nombre_archivo FROM publicacion_imagenes
+          WHERE publicacion_id = ? AND id IN (?)`,
+        [publicacionId, imagenesEliminar],
+      );
+      imagenesQuitadas = imagenes;
+      await conexion.query(
+        `DELETE FROM publicacion_imagenes
+          WHERE publicacion_id = ? AND id IN (?)`,
+        [publicacionId, imagenesEliminar],
+      );
+    }
+
+    if (archivos.length > 0) {
+      await conexion.query(
+        `INSERT INTO publicacion_imagenes
+         (publicacion_id, nombre_archivo, url, tipo_mime, tamanio)
+         VALUES ?`,
+        [archivos.map((archivo) => [
+          publicacionId,
+          archivo.filename,
+          `/uploads/publicaciones/${archivo.filename}`,
+          archivo.mimetype,
+          archivo.size,
+        ])],
+      );
+    }
+
+    await conexion.commit();
+    return imagenesQuitadas;
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
+}
+
+async function darDeBaja(publicacionId, usuarioId) {
+  const [resultado] = await pool.execute(
+    `UPDATE publicaciones
+        SET activo = 0, fecha_eliminacion = CURRENT_TIMESTAMP, eliminado_por = ?
+      WHERE id = ? AND usuario_id = ? AND activo = 1`,
+    [usuarioId, publicacionId, usuarioId],
+  );
+  return resultado.affectedRows > 0;
 }
 
 async function crear({ usuarioId, disciplinaId, texto, enlaceUrl, archivos }) {
@@ -142,4 +245,13 @@ async function buscarPorId(publicacionId) {
   return { ...publicacion, imagenes };
 }
 
-module.exports = { listarDisciplinas, buscarDisciplina, listar, crear, buscarPorId };
+module.exports = {
+  listarDisciplinas,
+  buscarDisciplina,
+  listar,
+  crear,
+  buscarPorId,
+  buscarParaGestionar,
+  editar,
+  darDeBaja,
+};
