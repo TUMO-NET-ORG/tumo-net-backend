@@ -41,7 +41,7 @@ async function esIntegrante(grupoId, usuarioId) {
 /* Devuelve el grupo activo con ese id, o null si no existe o fue dado de baja. */
 async function buscarPorId(grupoId) {
   const [filas] = await pool.execute(
-    `SELECT id, nombre, descripcion, fecha_creacion
+    `SELECT id, nombre, descripcion, tipo, turno_id AS turnoId, fecha_creacion
        FROM grupos
       WHERE id = ? AND activo = 1`,
     [grupoId]
@@ -61,6 +61,50 @@ async function buscarIntegrantes(grupoId) {
     [grupoId]
   );
   return filas;
+}
+
+/* Personas de un grupo, paginadas, para la pantalla de detalle: primero los
+ responsables y después los integrantes, por nombre. `buscar` filtra por
+ nombre o apellido. Devuelve { personas, total }. */
+async function listarPersonas({ grupoId, buscar, limite, offset }) {
+  const condiciones = ['gi.grupo_id = ?'];
+  const parametros = [grupoId];
+
+  if (buscar) {
+    const patron = `%${buscar.replace(/[\\%_]/g, '\\$&')}%`;
+    condiciones.push(
+      `(u.nombre LIKE ? OR u.apellido LIKE ? OR CONCAT(u.nombre, ' ', u.apellido) LIKE ?)`
+    );
+    parametros.push(patron, patron, patron);
+  }
+
+  const where = condiciones.join(' AND ');
+
+  //se usa pool.query porque pool.execute da problemas con LIMIT ? en MySQL 8
+  const [personas] = await pool.query(
+    `SELECT u.id, u.nombre, u.apellido, u.email, r.codigo AS rol,
+            gi.es_responsable AS esResponsable, gi.fecha_alta AS fechaAlta
+       FROM grupo_integrantes gi
+       JOIN usuarios u ON u.id = gi.usuario_id
+       JOIN roles r    ON r.id = u.id_rol
+      WHERE ${where}
+      ORDER BY gi.es_responsable DESC, u.nombre, u.apellido, u.id
+      LIMIT ? OFFSET ?`,
+    [...parametros, limite, offset]
+  );
+
+  const [[{ total }]] = await pool.query(
+    `SELECT COUNT(*) AS total
+       FROM grupo_integrantes gi
+       JOIN usuarios u ON u.id = gi.usuario_id
+      WHERE ${where}`,
+    parametros
+  );
+
+  return {
+    personas: personas.map((p) => ({ ...p, esResponsable: Boolean(p.esResponsable) })),
+    total: Number(total),
+  };
 }
 
 async function listarUsuariosDisponibles({ buscar = '' } = {}) {
@@ -93,7 +137,7 @@ async function listarUsuariosDisponibles({ buscar = '' } = {}) {
  * @param buscar          texto a buscar en el nombre 
  * @returns { grupos, total }  total = cuántos hay en total 
  */
-async function listar({ soloDelUsuario, buscar, limite, offset }) {
+async function listar({ soloDelUsuario, buscar, tipo, limite, offset }) {
   
   const condiciones = ['g.activo = 1'];
   const parametros = [];
@@ -102,6 +146,11 @@ async function listar({ soloDelUsuario, buscar, limite, offset }) {
     condiciones.push('g.nombre LIKE ?');
     //para que si alguien busca "50%" no se tome como comodín
     parametros.push(`%${buscar.replace(/[\\%_]/g, '\\$&')}%`);
+  }
+
+  if (tipo) {
+    condiciones.push('g.tipo = ?');
+    parametros.push(tipo);
   }
 
   if (soloDelUsuario) {
@@ -115,7 +164,7 @@ async function listar({ soloDelUsuario, buscar, limite, offset }) {
 
   //se usa pool.query porque pool.execute da problemas con LIMIT ? en MySQL 8
   const [grupos] = await pool.query(
-    `SELECT g.id, g.nombre, g.descripcion,
+    `SELECT g.id, g.nombre, g.descripcion, g.tipo,
             COUNT(gi.usuario_id) AS cantidad_integrantes
        FROM grupos g
        LEFT JOIN grupo_integrantes gi ON gi.grupo_id = g.id
@@ -232,6 +281,104 @@ async function actualizar(grupoId, { nombre, descripcion, responsables, integran
   }
 }
 
+// GRUPOS DE TURNO (CU18)
+
+/* Crea el grupo de un turno, con quien crea el turno como responsable.
+ Va dentro de la transacción del alta del turno (recibe la conexión). */
+async function crearDeTurno(conexion, { turnoId, nombre, creadoPor }) {
+  const [resultado] = await conexion.execute(
+    `INSERT INTO grupos (nombre, creado_por, tipo, turno_id) VALUES (?, ?, 'turno', ?)`,
+    [nombre, creadoPor, turnoId]
+  );
+  await conexion.execute(
+    `INSERT INTO grupo_integrantes (grupo_id, usuario_id, es_responsable) VALUES (?, ?, 1)`,
+    [resultado.insertId, creadoPor]
+  );
+  return resultado.insertId;
+}
+
+/* Agrega al usuario como integrante de los grupos de esos turnos. Si ya estaba
+ (por ejemplo, como responsable) no lo toca. Va dentro de una transacción. */
+async function agregarAGruposDeTurnos(conexion, usuarioId, turnoIds) {
+  if (turnoIds.length === 0) return;
+  await conexion.query(
+    `INSERT IGNORE INTO grupo_integrantes (grupo_id, usuario_id, es_responsable)
+     SELECT g.id, ?, 0 FROM grupos g WHERE g.turno_id IN (?) AND g.activo = 1`,
+    [usuarioId, turnoIds]
+  );
+}
+
+/* Saca al usuario de los grupos de esos turnos (aunque fuera responsable).
+ Va dentro de una transacción. */
+async function quitarDeGruposDeTurnos(conexion, usuarioId, turnoIds) {
+  if (turnoIds.length === 0) return;
+  await conexion.query(
+    `DELETE gi FROM grupo_integrantes gi
+       JOIN grupos g ON g.id = gi.grupo_id
+      WHERE gi.usuario_id = ? AND g.turno_id IN (?)`,
+    [usuarioId, turnoIds]
+  );
+}
+
+/* Grupos de esos turnos donde el usuario es el ÚNICO responsable: [{ id, nombre }].
+ Al sacarle el turno saldría del grupo y el grupo quedaría sin responsable. */
+async function buscarGruposDeTurnosDondeEsUnicoResponsable(usuarioId, turnoIds) {
+  if (turnoIds.length === 0) return [];
+  const [filas] = await pool.query(
+    `SELECT g.id, g.nombre
+       FROM grupos g
+       JOIN grupo_integrantes gi
+         ON gi.grupo_id = g.id AND gi.usuario_id = ? AND gi.es_responsable = 1
+      WHERE g.turno_id IN (?) AND g.activo = 1
+        AND NOT EXISTS (SELECT 1 FROM grupo_integrantes otro
+                         WHERE otro.grupo_id = g.id AND otro.es_responsable = 1
+                           AND otro.usuario_id <> ?)
+      ORDER BY g.nombre, g.id`,
+    [usuarioId, turnoIds, usuarioId]
+  );
+  return filas;
+}
+
+/* Cambia los responsables de un grupo de turno: quedan como responsables
+ exactamente los indicados (ya son parte del grupo). Un responsable que deja de
+ serlo y no está en el turno (por ejemplo, quien creó el turno) sale del grupo.
+ Devuelve false si el grupo ya no existe. */
+async function actualizarResponsablesDeTurno(grupoId, turnoId, responsables) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [grupo] = await conn.execute(
+      `SELECT id FROM grupos WHERE id = ? AND activo = 1 FOR UPDATE`,
+      [grupoId]
+    );
+    if (grupo.length === 0) {
+      await conn.rollback();
+      return false;
+    }
+
+    await conn.query(
+      `UPDATE grupo_integrantes SET es_responsable = (usuario_id IN (?)) WHERE grupo_id = ?`,
+      [responsables, grupoId]
+    );
+    await conn.execute(
+      `DELETE gi FROM grupo_integrantes gi
+        WHERE gi.grupo_id = ? AND gi.es_responsable = 0
+          AND NOT EXISTS (SELECT 1 FROM usuario_turnos ut
+                           WHERE ut.usuario_id = gi.usuario_id AND ut.turno_id = ?)`,
+      [grupoId, turnoId]
+    );
+
+    await conn.commit();
+    return true;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
 // BORRAR
 
 /*
@@ -305,6 +452,7 @@ module.exports = {
   esIntegrante,
   buscarPorId,
   buscarIntegrantes,
+  listarPersonas,
   listarUsuariosDisponibles,
   listar,
   crear,
@@ -313,4 +461,9 @@ module.exports = {
   buscarGruposDondeEsResponsable,
   bloquearGruposDondeEsUnicoResponsable,
   quitarUsuarioDeTodosLosGrupos,
+  crearDeTurno,
+  agregarAGruposDeTurnos,
+  quitarDeGruposDeTurnos,
+  actualizarResponsablesDeTurno,
+  buscarGruposDeTurnosDondeEsUnicoResponsable,
 };

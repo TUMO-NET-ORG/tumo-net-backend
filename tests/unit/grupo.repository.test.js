@@ -118,6 +118,19 @@ describe('listar', () => {
     expect(paramsConteo).toEqual([]);
   });
 
+  test('con tipo filtra por grupos de turno o personalizados (CU18)', async () => {
+    prepararRespuestas();
+
+    await grupoRepository.listar({ tipo: 'turno', soloDelUsuario: 3, limite: 20, offset: 0 });
+
+    const [sqlListado, paramsListado] = consultaListado();
+    const [sqlConteo, paramsConteo] = consultaConteo();
+    expect(sqlListado).toContain('g.tipo = ?');
+    expect(sqlConteo).toContain('g.tipo = ?');
+    expect(paramsListado).toEqual(['turno', 3, 20, 0]);
+    expect(paramsConteo).toEqual(['turno', 3]);
+  });
+
   test('con soloDelUsuario filtra los grupos donde está esa persona', async () => {
     prepararRespuestas();
 
@@ -268,5 +281,113 @@ describe('darDeBaja', () => {
     expect(sql).toContain('SET activo = 0');
     expect(sql).toContain('activo = 1');
     expect(params).toEqual([10]);
+  });
+});
+
+describe('grupos de turno (CU18)', () => {
+  test('crearDeTurno crea el grupo tipo turno con quien crea el turno como responsable', async () => {
+    const conn = mockConexion();
+    conn.execute
+      .mockResolvedValueOnce([{ insertId: 20 }])
+      .mockResolvedValueOnce([{ affectedRows: 1 }]);
+
+    const id = await grupoRepository.crearDeTurno(conn, { turnoId: 7, nombre: 'Turno G1 - Martes', creadoPor: 9 });
+
+    expect(id).toBe(20);
+    expect(conn.execute.mock.calls[0][0]).toContain("'turno'");
+    expect(conn.execute.mock.calls[0][1]).toEqual(['Turno G1 - Martes', 9, 7]);
+    expect(conn.execute.mock.calls[1][1]).toEqual([20, 9]);
+  });
+
+  test('agregarAGruposDeTurnos no pisa a quien ya está (INSERT IGNORE) y sin turnos no consulta', async () => {
+    const conn = mockConexion();
+
+    await grupoRepository.agregarAGruposDeTurnos(conn, 15, []);
+    expect(conn.query).not.toHaveBeenCalled();
+
+    await grupoRepository.agregarAGruposDeTurnos(conn, 15, [1, 2]);
+    expect(conn.query.mock.calls[0][0]).toMatch(/INSERT IGNORE INTO grupo_integrantes/);
+    expect(conn.query.mock.calls[0][1]).toEqual([15, [1, 2]]);
+  });
+
+  test('quitarDeGruposDeTurnos saca al usuario solo de los grupos de esos turnos', async () => {
+    const conn = mockConexion();
+
+    await grupoRepository.quitarDeGruposDeTurnos(conn, 15, [3]);
+
+    expect(conn.query.mock.calls[0][0]).toMatch(/g\.turno_id IN \(\?\)/);
+    expect(conn.query.mock.calls[0][1]).toEqual([15, [3]]);
+  });
+
+  test('actualizarResponsablesDeTurno marca responsables y saca a quien deja de serlo sin estar en el turno', async () => {
+    const conn = mockConexion();
+    conn.execute
+      .mockResolvedValueOnce([[{ id: 20 }]]) // bloqueo del grupo
+      .mockResolvedValueOnce([{ affectedRows: 1 }]); // DELETE de los que quedan afuera
+
+    const ok = await grupoRepository.actualizarResponsablesDeTurno(20, 7, [6]);
+
+    expect(ok).toBe(true);
+    expect(conn.query.mock.calls[0][1]).toEqual([[6], 20]);
+    expect(conn.execute.mock.calls[1][0]).toMatch(/NOT EXISTS \(SELECT 1 FROM usuario_turnos/);
+    expect(conn.execute.mock.calls[1][1]).toEqual([20, 7]);
+    expect(conn.commit).toHaveBeenCalled();
+  });
+
+  test('actualizarResponsablesDeTurno devuelve false si el grupo ya no existe', async () => {
+    const conn = mockConexion();
+    conn.execute.mockResolvedValueOnce([[]]);
+
+    await expect(grupoRepository.actualizarResponsablesDeTurno(20, 7, [6])).resolves.toBe(false);
+    expect(conn.rollback).toHaveBeenCalled();
+  });
+});
+
+describe('buscarGruposDeTurnosDondeEsUnicoResponsable (CU18)', () => {
+  test('busca en los grupos de esos turnos donde no hay otro responsable', async () => {
+    pool.query.mockResolvedValue([[{ id: 20, nombre: 'Turno G1 - Martes' }]]);
+
+    const grupos = await grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable(15, [1, 3]);
+
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('g.turno_id IN (?)');
+    expect(sql).toContain('otro.usuario_id <> ?');
+    expect(params).toEqual([15, [1, 3], 15]);
+    expect(grupos).toEqual([{ id: 20, nombre: 'Turno G1 - Martes' }]);
+  });
+
+  test('sin turnos no consulta la base', async () => {
+    await expect(grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable(15, [])).resolves.toEqual([]);
+    expect(pool.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('listarPersonas (detalle del grupo)', () => {
+  test('pagina, ordena responsables primero y cuenta el total', async () => {
+    pool.query
+      .mockResolvedValueOnce([[{ id: 2, nombre: 'Ana', esResponsable: 1 }, { id: 3, nombre: 'Beto', esResponsable: 0 }]])
+      .mockResolvedValueOnce([[{ total: 45 }]]);
+
+    const resultado = await grupoRepository.listarPersonas({ grupoId: 10, limite: 20, offset: 20 });
+
+    const [sqlListado, paramsListado] = pool.query.mock.calls[0];
+    const [, paramsConteo] = pool.query.mock.calls[1];
+    expect(sqlListado).toContain('ORDER BY gi.es_responsable DESC');
+    expect(paramsListado).toEqual([10, 20, 20]);
+    expect(paramsConteo).toEqual([10]);
+    expect(resultado).toEqual({
+      personas: [{ id: 2, nombre: 'Ana', esResponsable: true }, { id: 3, nombre: 'Beto', esResponsable: false }],
+      total: 45,
+    });
+  });
+
+  test('con buscar filtra por nombre o apellido (escapando comodines)', async () => {
+    pool.query.mockResolvedValueOnce([[]]).mockResolvedValueOnce([[{ total: 0 }]]);
+
+    await grupoRepository.listarPersonas({ grupoId: 10, buscar: 'ana_50%', limite: 20, offset: 0 });
+
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toContain('u.nombre LIKE ?');
+    expect(params).toEqual([10, '%ana\\_50\\%%', '%ana\\_50\\%%', '%ana\\_50\\%%', 20, 0]);
   });
 });

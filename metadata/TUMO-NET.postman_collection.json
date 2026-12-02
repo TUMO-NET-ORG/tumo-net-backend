@@ -131,6 +131,14 @@
 			"value": ""
 		},
 		{
+			"key": "turno_referencia",
+			"value": ""
+		},
+		{
+			"key": "turno_id",
+			"value": ""
+		},
+		{
 			"key": "palabra",
 			"value": ""
 		},
@@ -525,51 +533,6 @@
 					]
 				},
 				{
-					"name": "verificacion mail",
-					"request": {
-						"method": "POST",
-						"header": [],
-						"url": {
-							"raw": "{{server}}/api/v1/auth/verify-email",
-							"host": [
-								"{{server}}"
-							],
-							"path": [
-								"api",
-								"v1",
-								"auth",
-								"verify-email"
-							]
-						},
-						"body": {
-							"mode": "raw",
-							"raw": "{\n  \"email\": \"{{email}}\",\n  \"codigo\": \"123456\"\n}",
-							"options": {
-								"raw": {
-									"language": "json"
-								}
-							}
-						},
-						"auth": {
-							"type": "noauth"
-						},
-						"description": "Reemplazar el código por el recibido por mail."
-					},
-					"response": [],
-					"event": [
-						{
-							"listen": "test",
-							"script": {
-								"type": "text/javascript",
-								"exec": [
-									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
-									"pm.test('incluye un mensaje', function () { pm.expect(pm.response.json()).to.have.property('mensaje'); });"
-								]
-							}
-						}
-					]
-				},
-				{
 					"name": "verificacion mail - formato invalido (400)",
 					"request": {
 						"method": "POST",
@@ -747,51 +710,6 @@
 					]
 				},
 				{
-					"name": "restablecer contraseña",
-					"request": {
-						"method": "POST",
-						"header": [],
-						"url": {
-							"raw": "{{server}}/api/v1/auth/reset-password",
-							"host": [
-								"{{server}}"
-							],
-							"path": [
-								"api",
-								"v1",
-								"auth",
-								"reset-password"
-							]
-						},
-						"body": {
-							"mode": "raw",
-							"raw": "{\n  \"token\": \"{{recovery_token}}\",\n  \"nuevaPassword\": \"NuevaSegura2026!\"\n}",
-							"options": {
-								"raw": {
-									"language": "json"
-								}
-							}
-						},
-						"auth": {
-							"type": "noauth"
-						},
-						"description": "CU05 3.a.3. Después, actualizar la variable password."
-					},
-					"response": [],
-					"event": [
-						{
-							"listen": "test",
-							"script": {
-								"type": "text/javascript",
-								"exec": [
-									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
-									"pm.test('incluye un mensaje', function () { pm.expect(pm.response.json()).to.have.property('mensaje'); });"
-								]
-							}
-						}
-					]
-				},
-				{
 					"name": "restablecer contraseña - corta (400)",
 					"request": {
 						"method": "POST",
@@ -904,7 +822,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Pepe\",\n  \"apellido\": \"Argento\",\n  \"documento\": \"45287633\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"fechaNacimiento\": \"2008-05-14\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": \"https://portfolio.ejemplou.com/pepe\",\n  \"aceptaTerminos\": true,\n  \"versionTerminos\": \"1.0\"\n}",
+							"raw": "{\n  \"nombre\": \"Pepe\",\n  \"apellido\": \"Argento\",\n  \"documento\": \"{{registro_documento}}\",\n  \"email\": \"{{registro_email}}\",\n  \"password\": \"{{password}}\",\n  \"fechaNacimiento\": \"2008-05-14\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": \"https://portfolio.ejemplou.com/pepe\",\n  \"aceptaTerminos\": true,\n  \"versionTerminos\": \"1.0\",\n  \"turnoId\": {{turno_id}}\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -914,10 +832,33 @@
 						"auth": {
 							"type": "noauth"
 						},
-						"description": "CU05 2.a. Envía un código de 6 dígitos al email."
+						"description": "Autorregistro de un alumno (queda pendiente de verificación). Usa un email y una cédula nuevos en cada ejecución."
 					},
 					"response": [],
 					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
+									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
+									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
+									"});",
+									"// Cédula uruguaya válida (7 dígitos + dígito verificador)",
+									"function cedulaAleatoria() {",
+									"  const base = String(Math.floor(Math.random() * 9000000) + 1000000);",
+									"  const pesos = [2, 9, 8, 7, 6, 3, 4];",
+									"  const suma = pesos.reduce((total, peso, i) => total + Number(base[i]) * peso, 0);",
+									"  return base + ((10 - (suma % 10)) % 10);",
+									"}",
+									"// Email y cédula nuevos en cada ejecución (variables locales: no pisan {{email}}, que usa \"auth / login\").",
+									"pm.variables.set('registro_email', `registro.${Date.now()}@tumo.world`);",
+									"pm.variables.set('registro_documento', cedulaAleatoria());"
+								]
+							}
+						},
 						{
 							"listen": "test",
 							"script": {
@@ -951,7 +892,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Pepe\",\n  \"apellido\": \"Argento\",\n  \"documento\": \"11111111\",\n  \"email\": \"pepe@hotmail.com\",\n  \"password\": \"{{password}}\",\n  \"fechaNacimiento\": \"2008-05-14\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": \"https://portfolio.ejemplou.com/pepe\",\n  \"aceptaTerminos\": true,\n  \"versionTerminos\": \"1.0\"\n}",
+							"raw": "{\n  \"nombre\": \"Pepe\",\n  \"apellido\": \"Argento\",\n  \"documento\": \"11111111\",\n  \"email\": \"pepe@hotmail.com\",\n  \"password\": \"{{password}}\",\n  \"fechaNacimiento\": \"2008-05-14\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": \"https://portfolio.ejemplou.com/pepe\",\n  \"aceptaTerminos\": true,\n  \"versionTerminos\": \"1.0\",\n  \"turnoId\": {{turno_id}}\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -965,6 +906,19 @@
 					},
 					"response": [],
 					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
+									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
+									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
+									"});"
+								]
+							}
+						},
 						{
 							"listen": "test",
 							"script": {
@@ -996,7 +950,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Pepe\",\n  \"apellido\": \"Argento\",\n  \"documento\": \"22222222\",\n  \"email\": \"{{email}}\",\n  \"password\": \"Corta12\",\n  \"fechaNacimiento\": \"2008-05-14\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": \"https://portfolio.ejemplou.com/pepe\",\n  \"aceptaTerminos\": true,\n  \"versionTerminos\": \"1.0\"\n}",
+							"raw": "{\n  \"nombre\": \"Pepe\",\n  \"apellido\": \"Argento\",\n  \"documento\": \"22222222\",\n  \"email\": \"{{email}}\",\n  \"password\": \"Corta12\",\n  \"fechaNacimiento\": \"2008-05-14\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": \"https://portfolio.ejemplou.com/pepe\",\n  \"aceptaTerminos\": true,\n  \"versionTerminos\": \"1.0\",\n  \"turnoId\": {{turno_id}}\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -1011,6 +965,19 @@
 					"response": [],
 					"event": [
 						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
+									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
+									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
+									"});"
+								]
+							}
+						},
+						{
 							"listen": "test",
 							"script": {
 								"type": "text/javascript",
@@ -1023,7 +990,54 @@
 					]
 				},
 				{
-					"name": "alta por administrador (201)",
+					"name": "alta - sin turno (400)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/usuarios/alta",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"usuarios",
+								"alta"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"nombre\": \"Pepe\",\n  \"apellido\": \"Argento\",\n  \"documento\": \"45287633\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"fechaNacimiento\": \"2008-05-14\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": \"https://portfolio.ejemplou.com/pepe\",\n  \"aceptaTerminos\": true,\n  \"versionTerminos\": \"1.0\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "noauth"
+						},
+						"description": "CU18: el alumno tiene que elegir un turno al registrarse."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 400', function () { pm.response.to.have.status(400); });",
+									"pm.test('informa que falta el turno', function () {",
+									"  pm.expect(pm.response.json().detalles.map((d) => d.campo)).to.include('turnoId');",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alta por administrador (202)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -1040,7 +1054,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Lucía\",\n  \"apellido\": \"Gómez\",\n  \"documento\": \"{{alta_admin_documento}}\",\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"{{alta_admin_password}}\",\n  \"rol\": \"staff\",\n  \"fechaNacimiento\": \"1995-03-20\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": null\n}",
+							"raw": "{\n  \"nombre\": \"Lucía\",\n  \"apellido\": \"Gómez\",\n  \"documento\": \"{{alta_admin_documento}}\",\n  \"email\": \"{{alta_admin_email}}\",\n  \"rol\": \"staff\",\n  \"fechaNacimiento\": \"1995-03-20\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": null\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -1057,7 +1071,7 @@
 								}
 							]
 						},
-						"description": "CU01 (RF1): el administrador crea un usuario individualmente con su rol y una contraseña inicial. Queda en estado 'activo'. El pre-request genera un email y un documento únicos para poder ejecutarlo varias veces."
+						"description": "CU01: un trabajador crea la cuenta sin contraseña. Queda pendiente de verificación y se envía una invitación por mail para que la persona defina su contraseña. Guarda alta_admin_id para los requests siguientes."
 					},
 					"response": [],
 					"event": [
@@ -1084,10 +1098,10 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"pm.test('responde con 201', function () { pm.response.to.have.status(201); });",
+									"pm.test('responde con 202', function () { pm.response.to.have.status(202); });",
 									"const usuario = pm.response.json().usuario;",
-									"pm.test('queda activo y con el rol indicado', function () {",
-									"  pm.expect(usuario.estado).to.eql('activo');",
+									"pm.test('queda pendiente de verificación y con el rol indicado', function () {",
+									"  pm.expect(usuario.estado).to.eql('pendiente_verificacion');",
 									"  pm.expect(usuario.rol).to.eql('staff');",
 									"});",
 									"pm.test('no devuelve la contraseña ni su hash', function () {",
@@ -1119,7 +1133,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Lucía\",\n  \"apellido\": \"Gómez\",\n  \"documento\": \"{{alta_admin_documento_2}}\",\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"{{alta_admin_password}}\",\n  \"rol\": \"staff\",\n  \"fechaNacimiento\": \"1995-03-20\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": null\n}",
+							"raw": "{\n  \"nombre\": \"Lucía\",\n  \"apellido\": \"Gómez\",\n  \"documento\": \"{{alta_admin_documento_2}}\",\n  \"email\": \"{{alta_admin_email}}\",\n  \"rol\": \"staff\",\n  \"fechaNacimiento\": \"1995-03-20\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": null\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -1188,7 +1202,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"email\": \"no-es-un-email\",\n  \"password\": \"corta\",\n  \"rol\": \"superusuario\"\n}",
+							"raw": "{\n  \"email\": \"no-es-un-email\",\n  \"rol\": \"superusuario\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -1205,7 +1219,7 @@
 								}
 							]
 						},
-						"description": "CU01 flujo 4.a: faltan datos obligatorios y otros son inválidos."
+						"description": "Faltan nombre, apellido y documento, y el email no es válido. (El rol se valida contra la tabla roles, no acá.)"
 					},
 					"response": [],
 					"event": [
@@ -1219,7 +1233,7 @@
 									"pm.test('detalla los campos con error', function () {",
 									"  pm.expect(respuesta.error).to.eql('DATOS_INVALIDOS');",
 									"  const campos = respuesta.detalles.map((d) => d.campo);",
-									"  pm.expect(campos).to.include.members(['nombre', 'apellido', 'documento', 'email', 'password', 'rol']);",
+									"  pm.expect(campos).to.include.members(['nombre', 'apellido', 'documento', 'email']);",
 									"});"
 								]
 							}
@@ -1244,7 +1258,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Lucía\",\n  \"apellido\": \"Gómez\",\n  \"documento\": \"{{alta_admin_documento}}\",\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"InicialSegura2026\",\n  \"rol\": \"staff\",\n  \"fechaNacimiento\": \"1995-03-20\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": null\n}",
+							"raw": "{\n  \"nombre\": \"Lucía\",\n  \"apellido\": \"Gómez\",\n  \"documento\": \"{{alta_admin_documento}}\",\n  \"email\": \"{{alta_admin_email}}\",\n  \"rol\": \"staff\",\n  \"fechaNacimiento\": \"1995-03-20\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": null\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -1287,7 +1301,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Lucía\",\n  \"apellido\": \"Gómez\",\n  \"documento\": \"{{alta_admin_documento}}\",\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"InicialSegura2026\",\n  \"rol\": \"staff\",\n  \"fechaNacimiento\": \"1995-03-20\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": null\n}",
+							"raw": "{\n  \"nombre\": \"Lucía\",\n  \"apellido\": \"Gómez\",\n  \"documento\": \"{{alta_admin_documento}}\",\n  \"email\": \"{{alta_admin_email}}\",\n  \"rol\": \"staff\",\n  \"fechaNacimiento\": \"1995-03-20\",\n  \"fotoUrl\": null,\n  \"urlPortfolio\": null\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -1436,12 +1450,12 @@
 					]
 				},
 				{
-					"name": "editar usuario - email duplicado (409)",
+					"name": "cambio de email - email duplicado (409)",
 					"request": {
-						"method": "PATCH",
+						"method": "POST",
 						"header": [],
 						"url": {
-							"raw": "{{server}}/api/v1/usuarios/{{alta_admin_id}}",
+							"raw": "{{server}}/api/v1/usuarios/{{alta_admin_id}}/cambio-email",
 							"host": [
 								"{{server}}"
 							],
@@ -1449,7 +1463,8 @@
 								"api",
 								"v1",
 								"usuarios",
-								"{{alta_admin_id}}"
+								"{{alta_admin_id}}",
+								"cambio-email"
 							]
 						},
 						"body": {
@@ -1471,7 +1486,7 @@
 								}
 							]
 						},
-						"description": "Usa el email del administrador, que ya está registrado. Ejecutar después de \"alta por administrador (201)\", que guarda alta_admin_id."
+						"description": "El email no se edita con PATCH: se pide el cambio y se confirma desde el nuevo mail. Si el email nuevo ya es de otro usuario, responde 409."
 					},
 					"response": [],
 					"event": [
@@ -1851,6 +1866,56 @@
 					]
 				},
 				{
+					"name": "listado - filtrar por turno (200)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/usuarios?turnos={{turno_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"usuarios"
+							],
+							"query": [
+								{
+									"key": "turnos",
+									"value": "{{turno_id}}"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "CU18: usuarios que están en al menos uno de los turnos indicados (ids separados por coma, ej. ?turnos=1,2). Usa turno_id, que se completa en \"alta (registro)\"."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"pm.test('cada usuario tiene la lista de referencias de sus turnos', function () {",
+									"  pm.response.json().usuarios.forEach((usuario) => pm.expect(usuario.turnos).to.be.an('array').that.is.not.empty);",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
 					"name": "listado - paginacion (200)",
 					"request": {
 						"method": "GET",
@@ -1942,7 +2007,7 @@
 								}
 							]
 						},
-						"description": "Estado inexistente y tamaño de página mayor a 100."
+						"description": "tamanioPagina mayor a 100. (Los estados se leen de la tabla estado_usuario: un estado que no existe devuelve una lista vacía, no un 400.)"
 					},
 					"response": [],
 					"event": [
@@ -1955,7 +2020,7 @@
 									"pm.test('detalla los parámetros inválidos', function () {",
 									"  const respuesta = pm.response.json();",
 									"  pm.expect(respuesta.error).to.eql('DATOS_INVALIDOS');",
-									"  pm.expect(respuesta.detalles.map((d) => d.campo)).to.include.members(['estado', 'tamanioPagina']);",
+									"  pm.expect(respuesta.detalles.map((d) => d.campo)).to.include('tamanioPagina');",
 									"});"
 								]
 							}
@@ -1991,6 +2056,97 @@
 								"type": "text/javascript",
 								"exec": [
 									"pm.test('responde con 401', function () { pm.response.to.have.status(401); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alta por administrador - contraseña temporal para las pruebas (200)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/usuarios/{{alta_admin_id}}/restablecer-password",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"usuarios",
+								"{{alta_admin_id}}",
+								"restablecer-password"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "La cuenta creada no tiene una contraseña conocida (la define la persona con la invitación). Para poder probar el login, el estado y el cambio de contraseña, el administrador le restablece la contraseña y se guarda la temporal en password_temporal."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"pm.collectionVariables.set('password_temporal', pm.response.json().passwordTemporal);"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "alta por administrador - no entra hasta activar la cuenta (403)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/auth/login",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"login"
+							]
+						},
+						"auth": {
+							"type": "noauth"
+						},
+						"description": "Con la contraseña correcta, una cuenta que sigue pendiente de verificación no puede iniciar sesión.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"{{password_temporal}}\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 403', function () { pm.response.to.have.status(403); });",
+									"pm.test('informa que falta verificar el email', function () {",
+									"  pm.expect(pm.response.json().error).to.eql('EMAIL_NO_VERIFICADO');",
+									"});"
 								]
 							}
 						}
@@ -2074,7 +2230,7 @@
 						"description": "Un usuario que no está activo no puede iniciar sesión, aunque la contraseña sea correcta.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"{{alta_admin_password}}\"\n}",
+							"raw": "{\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"{{password_temporal}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -2344,7 +2500,7 @@
 								}
 							]
 						},
-						"description": "Solo se aceptan activo, inactivo, suspendido y dado_de_baja.",
+						"description": "Los estados se validan contra la tabla estado_usuario: uno que no existe responde 400 ESTADO_INVALIDO.",
 						"body": {
 							"mode": "raw",
 							"raw": "{\n  \"estado\": \"borrado\"\n}",
@@ -2363,10 +2519,8 @@
 								"type": "text/javascript",
 								"exec": [
 									"pm.test('responde con 400', function () { pm.response.to.have.status(400); });",
-									"pm.test('detalla el campo estado', function () {",
-									"  const respuesta = pm.response.json();",
-									"  pm.expect(respuesta.error).to.eql('DATOS_INVALIDOS');",
-									"  pm.expect(respuesta.detalles.map((d) => d.campo)).to.include('estado');",
+									"pm.test('informa que el estado no existe', function () {",
+									"  pm.expect(pm.response.json().error).to.eql('ESTADO_INVALIDO');",
 									"});"
 								]
 							}
@@ -2474,7 +2628,7 @@
 					]
 				},
 				{
-					"name": "primer ingreso - login usuario creado por admin",
+					"name": "contraseña temporal - login (200)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -2493,10 +2647,10 @@
 						"auth": {
 							"type": "noauth"
 						},
-						"description": "CU01: el usuario creado por el administrador inicia sesión con la contraseña inicial. La respuesta indica que debe cambiarla. Ejecutar después de \"alta por administrador (201)\".",
+						"description": "Después de reactivarla, la cuenta entra con la contraseña temporal y tiene que cambiarla antes de usar el resto del sistema.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"{{alta_admin_password}}\"\n}",
+							"raw": "{\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"{{password_temporal}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -2523,7 +2677,7 @@
 					]
 				},
 				{
-					"name": "primer ingreso - ruta protegida bloqueada (403)",
+					"name": "contraseña temporal - ruta protegida bloqueada (403)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -2576,7 +2730,7 @@
 					]
 				},
 				{
-					"name": "primer ingreso - sesion actual (me) permitida",
+					"name": "contraseña temporal - sesion actual (me) permitida",
 					"request": {
 						"method": "GET",
 						"header": [],
@@ -2704,7 +2858,7 @@
 						"description": "RNF07: mínimo 10 caracteres y al menos un número.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"passwordActual\": \"{{alta_admin_password}}\",\n  \"nuevaPassword\": \"corta\"\n}",
+							"raw": "{\n  \"passwordActual\": \"{{password_temporal}}\",\n  \"nuevaPassword\": \"corta\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -2760,7 +2914,7 @@
 						"description": "La nueva contraseña debe ser distinta de la inicial.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"passwordActual\": \"{{alta_admin_password}}\",\n  \"nuevaPassword\": \"{{alta_admin_password}}\"\n}",
+							"raw": "{\n  \"passwordActual\": \"{{password_temporal}}\",\n  \"nuevaPassword\": \"{{password_temporal}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -2785,7 +2939,7 @@
 					]
 				},
 				{
-					"name": "cambiar contraseña inicial (200)",
+					"name": "cambiar contraseña temporal (200)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -2814,7 +2968,7 @@
 						"description": "CU01: cambia la contraseña inicial. Devuelve un token nuevo porque el anterior queda invalidado. Ejecutar después de los casos de error de cambio de contraseña.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"passwordActual\": \"{{alta_admin_password}}\",\n  \"nuevaPassword\": \"{{alta_admin_password_nueva}}\"\n}",
+							"raw": "{\n  \"passwordActual\": \"{{password_temporal}}\",\n  \"nuevaPassword\": \"{{alta_admin_password_nueva}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -2885,7 +3039,7 @@
 					]
 				},
 				{
-					"name": "primer ingreso - login con contraseña nueva",
+					"name": "contraseña temporal - login con contraseña nueva",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -2932,7 +3086,7 @@
 					]
 				},
 				{
-					"name": "primer ingreso - contraseña inicial ya no sirve (401)",
+					"name": "contraseña temporal - la temporal ya no sirve (401)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -2954,7 +3108,7 @@
 						"description": "La contraseña que conoce el administrador deja de ser válida.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"{{alta_admin_password}}\"\n}",
+							"raw": "{\n  \"email\": \"{{alta_admin_email}}\",\n  \"password\": \"{{password_temporal}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -3524,7 +3678,7 @@
 			"name": "grupos",
 			"item": [
 				{
-					"name": "preparar - responsable tutor (201)",
+					"name": "preparar - responsable tutor (202)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -3541,7 +3695,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"password\": \"{{alta_admin_password}}\",\n  \"rol\": \"tutor\"\n}",
+							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"rol\": \"tutor\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -3584,7 +3738,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"pm.test('responde con 201', function () { pm.response.to.have.status(201); });",
+									"pm.test('responde con 202', function () { pm.response.to.have.status(202); });",
 									"pm.collectionVariables.set('grupo_responsable_id', pm.response.json().usuario.id);"
 								]
 							}
@@ -3592,7 +3746,7 @@
 					]
 				},
 				{
-					"name": "preparar - integrante alumno (201)",
+					"name": "preparar - integrante alumno (202)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -3609,7 +3763,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"password\": \"{{alta_admin_password}}\",\n  \"rol\": \"alumno\"\n}",
+							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"rol\": \"alumno\",\n  \"turnos\": [{{turno_id}}]\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -3635,6 +3789,11 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
+									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
+									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
+									"});",
 									"// Cédula uruguaya válida (7 dígitos + dígito verificador)",
 									"function cedulaAleatoria() {",
 									"  const base = String(Math.floor(Math.random() * 9000000) + 1000000);",
@@ -3652,7 +3811,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"pm.test('responde con 201', function () { pm.response.to.have.status(201); });",
+									"pm.test('responde con 202', function () { pm.response.to.have.status(202); });",
 									"pm.collectionVariables.set('grupo_integrante_id', pm.response.json().usuario.id);"
 								]
 							}
@@ -3660,7 +3819,7 @@
 					]
 				},
 				{
-					"name": "preparar - usuario a dar de baja (201)",
+					"name": "preparar - usuario a dar de baja (202)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -3677,7 +3836,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"password\": \"{{alta_admin_password}}\",\n  \"rol\": \"alumno\"\n}",
+							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"rol\": \"alumno\",\n  \"turnos\": [{{turno_id}}]\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -3703,6 +3862,11 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
+									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
+									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
+									"});",
 									"// Cédula uruguaya válida (7 dígitos + dígito verificador)",
 									"function cedulaAleatoria() {",
 									"  const base = String(Math.floor(Math.random() * 9000000) + 1000000);",
@@ -3720,7 +3884,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"pm.test('responde con 201', function () { pm.response.to.have.status(201); });",
+									"pm.test('responde con 202', function () { pm.response.to.have.status(202); });",
 									"pm.collectionVariables.set('grupo_baja_id', pm.response.json().usuario.id);"
 								]
 							}
@@ -4741,6 +4905,68 @@
 					]
 				},
 				{
+					"name": "ver personas del grupo (200)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/grupos/{{grupo_id}}/personas?pagina=1&limite=20",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"grupos",
+								"{{grupo_id}}",
+								"personas"
+							],
+							"query": [
+								{
+									"key": "pagina",
+									"value": "1"
+								},
+								{
+									"key": "limite",
+									"value": "20"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "Pantalla de detalle: responsables e integrantes paginados (responsables primero), con buscador opcional ?buscar=nombre. Ejecutar después de \"crear grupo (201)\"."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"const respuesta = pm.response.json();",
+									"pm.test('devuelve el grupo, las personas y la paginación', function () {",
+									"  pm.expect(respuesta.grupo.id).to.eql(Number(pm.collectionVariables.get('grupo_id')));",
+									"  pm.expect(respuesta.personas).to.be.an('array').that.is.not.empty;",
+									"  pm.expect(respuesta.paginacion).to.include.keys('pagina', 'limite', 'total', 'totalPaginas');",
+									"});",
+									"pm.test('los responsables aparecen primero', function () {",
+									"  pm.expect(respuesta.personas[0].esResponsable).to.eql(true);",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
 					"name": "ver grupo - no es integrante (403)",
 					"request": {
 						"method": "GET",
@@ -5601,6 +5827,451 @@
 									"  const ids = pm.response.json().grupos.map((g) => g.id);",
 									"  pm.expect(ids).to.not.include(Number(pm.collectionVariables.get('grupo_id')));",
 									"});"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "turnos",
+			"item": [
+				{
+					"name": "crear turno (201)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/turnos",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"turnos"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"referencia\": \"{{turno_referencia}}\",\n  \"nombre\": \"Martes y jueves de 17 a 19\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "Alta de un turno (superadmin, administrador o staff). El pre-request genera una referencia única para poder ejecutarlo varias veces. Ejecutar después de \"auth / login administrador\"."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.collectionVariables.set('turno_referencia', `T${Date.now()}`);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 201', function () { pm.response.to.have.status(201); });",
+									"const turno = pm.response.json().turno;",
+									"pm.test('devuelve el turno creado', function () {",
+									"  pm.expect(turno.id).to.be.a('number');",
+									"  pm.expect(turno.referencia).to.eql(pm.collectionVariables.get('turno_referencia'));",
+									"  pm.expect(turno.nombre).to.eql('Martes y jueves de 17 a 19');",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "crear turno - referencia repetida (409)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/turnos",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"turnos"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"referencia\": \"{{turno_referencia}}\",\n  \"nombre\": \"Martes y jueves de 17 a 19\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "La referencia es única. Ejecutar después de \"crear turno (201)\"."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 409', function () { pm.response.to.have.status(409); });",
+									"pm.test('error TURNO_YA_EXISTE', function () { pm.expect(pm.response.json().error).to.eql('TURNO_YA_EXISTE'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "crear turno - datos invalidos (400)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/turnos",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"turnos"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"referencia\": \"\",\n  \"nombre\": \"ab\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "Referencia vacía y nombre demasiado corto."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 400', function () { pm.response.to.have.status(400); });",
+									"pm.test('error DATOS_INVALIDOS con el detalle por campo', function () {",
+									"  const respuesta = pm.response.json();",
+									"  pm.expect(respuesta.error).to.eql('DATOS_INVALIDOS');",
+									"  pm.expect(respuesta.detalles.map((d) => d.campo)).to.include.members(['referencia', 'nombre']);",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "crear turno - rol sin permiso (403)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/turnos",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"turnos"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"referencia\": \"{{turno_referencia}}\",\n  \"nombre\": \"Martes y jueves de 17 a 19\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "Solo superadmin, administrador o staff dan de alta turnos. Usa el token de \"auth / login\" (alumno)."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 403', function () { pm.response.to.have.status(403); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "crear turno - sin token (401)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/turnos",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"turnos"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"referencia\": \"{{turno_referencia}}\",\n  \"nombre\": \"Martes y jueves de 17 a 19\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"description": "Sin token no se puede dar de alta.",
+						"auth": {
+							"type": "noauth"
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 401', function () { pm.response.to.have.status(401); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "listar turnos (200)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/turnos",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"turnos"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "Cualquier usuario con sesión ve los turnos, ordenados por referencia. Usa el token de \"auth / login\"."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"const turnos = pm.response.json().turnos;",
+									"pm.test('devuelve la lista de turnos con la cantidad de alumnos', function () {",
+									"  pm.expect(turnos).to.be.an('array');",
+									"  turnos.forEach((turno) => pm.expect(turno.cantidadAlumnos).to.be.a('number'));",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "listar turnos - sin token (200)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/turnos",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"turnos"
+							]
+						},
+						"description": "El listado es público: lo usa el formulario de registro.",
+						"auth": {
+							"type": "noauth"
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });"
+								]
+							}
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "manual (requieren el mail)",
+			"description": "Requests que necesitan un código o un token que llega por mail. No se pueden ejecutar solos: excluí esta carpeta al correr la colección completa.",
+			"item": [
+				{
+					"name": "verificacion mail",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/auth/verify-email",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"verify-email"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"{{email}}\",\n  \"codigo\": \"123456\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "noauth"
+						},
+						"description": "Reemplazar el código por el recibido por mail. MANUAL: necesita el código o el token que llega por mail; completalo antes de ejecutar."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"pm.test('incluye un mensaje', function () { pm.expect(pm.response.json()).to.have.property('mensaje'); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "restablecer contraseña",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/auth/reset-password",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"reset-password"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"token\": \"{{recovery_token}}\",\n  \"nuevaPassword\": \"NuevaSegura2026!\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"auth": {
+							"type": "noauth"
+						},
+						"description": "CU05 3.a.3. Después, actualizar la variable password. MANUAL: necesita el código o el token que llega por mail; completalo antes de ejecutar."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"pm.test('incluye un mensaje', function () { pm.expect(pm.response.json()).to.have.property('mensaje'); });"
 								]
 							}
 						}
