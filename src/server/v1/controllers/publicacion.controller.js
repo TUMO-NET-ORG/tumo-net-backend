@@ -28,9 +28,12 @@ async function crearPublicacion(req, res) {
     stripUnknown: true,
   });
   if (validacion.error) {
+    // Multer ya guardó las imágenes: se borran porque la publicación no se crea.
+    await publicacionService.borrarArchivosSubidos(req.files);
     return responderDatosInvalidos(res, validacion.error);
   }
 
+  // Si falla antes de guardarse, el servicio borra las imágenes subidas.
   const publicacion = await publicacionService.crearPublicacion(
     validacion.value,
     req.usuario.id,

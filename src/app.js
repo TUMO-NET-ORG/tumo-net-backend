@@ -9,6 +9,7 @@ const usuarioRoutes = require('./server/v1/routes/usuario.routes');
 const authRoutes = require('./server/v1/routes/auth.routes');
 const grupoRoutes = require('./server/v1/routes/grupo.routes');
 const publicacionRoutes = require('./server/v1/routes/publicacion.routes');
+const palabraInapropiadaRoutes = require('./server/v1/routes/palabraInapropiada.routes');
 const turnoRoutes = require('./server/v1/routes/turno.routes');
 const AppError = require('./server/v1/errors/AppError');
 
@@ -36,6 +37,7 @@ app.use('/api/v1/usuarios', usuarioRoutes);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/grupos', grupoRoutes);
 app.use('/api/v1/publicaciones', publicacionRoutes);
+app.use('/api/v1/palabras-inapropiadas', palabraInapropiadaRoutes);
 app.use('/api/v1/turnos', turnoRoutes);
 
 
