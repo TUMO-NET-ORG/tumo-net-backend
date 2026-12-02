@@ -4,6 +4,7 @@ const AppError = require('../errors/AppError');
 const usuarioRepository = require('../repositories/usuario.repository');
 const authRepository = require('../repositories/auth.repository');
 const grupoRepository = require('../repositories/grupo.repository');
+const turnoRepository = require('../repositories/turno.repository');
 const { ROLES_RESPONSABLE } = require('./grupo.service');
 const { enviarCodigoVerificacion, enviarEnlaceAccion } = require('./mail.service');
 const { ROLES, ROLES_ADMINISTRADORES, rolIgualOInferior } = require('../utils/roles');
@@ -52,7 +53,11 @@ function hashearCodigo(codigo) {
   return crypto.createHash('sha256').update(codigo).digest('hex');
 }
 
-async function darDeAltaUsuario(datos) {
+async function darDeAltaUsuario({ turnoId, ...datos }) {
+  // El autorregistro crea siempre un alumno, con el turno que eligió.
+  const turnos = [turnoId];
+  await validarTurnos('alumno', turnos);
+
   const ids = await usuarioRepository.buscarIdsPorCodigo('alumno', 'pendiente_verificacion');
 
   if (!ids || ids.id_rol === null || ids.id_estado === null) {
@@ -74,6 +79,7 @@ async function darDeAltaUsuario(datos) {
     const usuario = await usuarioRepository.crearConVerificacion(
       {
         ...datos,
+        turnos,
         passwordHash,
         idRol: ids.id_rol,
         idEstado: ids.id_estado,
@@ -171,6 +177,60 @@ async function verificarNoEsUltimoSuperadmin(objetivo) {
   }
 }
 
+/* ---------- Turnos (CU18) ----------
+ Alumno: exactamente un turno. Trabajador: cero o más.
+ Asignan turnos a trabajadores solo administrador y superadmin; al crear un
+ alumno, cualquier trabajador elige su turno. Cambiar los turnos de un usuario
+ que ya existe: solo administrador y superadmin. */
+
+async function validarTurnos(rol, turnos) {
+  if (rol === 'alumno' && turnos.length === 0) {
+    throw new AppError(400, 'El alumno tiene que tener un turno', 'TURNO_REQUERIDO');
+  }
+  if (rol === 'alumno' && turnos.length > 1) {
+    throw new AppError(400, 'Un alumno puede tener un solo turno', 'UN_SOLO_TURNO');
+  }
+
+  const existentes = await turnoRepository.buscarIdsExistentes(turnos);
+  const inexistentes = turnos.filter((id) => !existentes.includes(id));
+  if (inexistentes.length > 0) {
+    throw new AppError(
+      400,
+      `Estos turnos no existen: ${inexistentes.join(', ')}`,
+      'TURNOS_INEXISTENTES',
+    );
+  }
+}
+
+/* Al sacarle un turno, el usuario sale del grupo de ese turno. Si es el único
+ responsable de ese grupo, el grupo quedaría sin responsable: no se permite. */
+async function verificarNoDejaGruposDeTurnoSinResponsable(usuarioId, turnosNuevos) {
+  const actuales = await turnoRepository.listarDeUsuario(usuarioId);
+  const quitados = actuales.map((turno) => turno.id).filter((turnoId) => !turnosNuevos.includes(turnoId));
+  if (quitados.length === 0) return;
+
+  const grupos = await grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable(usuarioId, quitados);
+  if (grupos.length > 0) {
+    throw new AppError(
+      409,
+      `No se le puede sacar el turno: es el único responsable de ${listarNombres(grupos)}. Asigná otro responsable primero.`,
+      'UNICO_RESPONSABLE_DE_GRUPOS',
+      { grupos },
+    );
+  }
+}
+
+function verificarPuedeAsignarTurnosAlCrear(actor, rol, turnos) {
+  if (turnos.length === 0 || rol === 'alumno') return;
+  if (!ROLES_ADMINISTRADORES.includes(actor.rol)) {
+    throw new AppError(
+      403,
+      'Solo un administrador puede asignar turnos a un trabajador',
+      'SIN_PERMISO',
+    );
+  }
+}
+
 async function buscarUsuarioOFallar(id) {
   const usuario = await usuarioRepository.buscarPorId(id);
   if (!usuario) {
@@ -183,7 +243,10 @@ async function buscarUsuarioOFallar(id) {
 // indicado, que tiene que ser igual o inferior al suyo. La cuenta queda
 // pendiente y se envía una invitación por mail para que defina su contraseña.
 async function crearUsuarioPorAdmin(datos, actor) {
+  const turnos = datos.turnos ?? [];
   verificarPuedeAsignarRol(actor, datos.rol);
+  verificarPuedeAsignarTurnosAlCrear(actor, datos.rol, turnos);
+  await validarTurnos(datos.rol, turnos);
 
   const ids = await usuarioRepository.buscarIdsPorCodigo(
     datos.rol,
@@ -204,20 +267,20 @@ async function crearUsuarioPorAdmin(datos, actor) {
 
   const passwordHash = await argon2.hash(crypto.randomBytes(32).toString('hex'));
 
+  // El usuario y su invitación se guardan juntos (o no se guarda nada). El mail
+  // va después: si falla, la cuenta queda pendiente con una invitación válida y
+  // la persona puede pedir otra desde "Olvidé mi contraseña".
+  const token = crypto.randomBytes(32).toString('hex');
+
   try {
     const usuario = await usuarioRepository.crearPendientePorAdmin({
       ...datos,
+      turnos,
       passwordHash,
       idRol: ids.id_rol,
       idEstado: ids.id_estado,
+      invitacion: { tokenHash: hashearCodigo(token), fechaExpiracion: vencimientoInvitacion() },
     });
-    const token = crypto.randomBytes(32).toString('hex');
-    await authRepository.crearTokenAccion(
-      usuario.id,
-      hashearCodigo(token),
-      vencimientoInvitacion(),
-      'invitacion',
-    );
     try {
       await enviarEnlaceAccion(datos.email, token, 'invitacion');
     } catch (error) {
@@ -238,7 +301,9 @@ async function crearUsuarioPorAdmin(datos, actor) {
 
 // Todos los trabajadores pueden ver cualquier usuario (el listado no se filtra por jerarquía).
 async function obtenerUsuarioPorAdmin(id) {
-  return buscarUsuarioOFallar(id);
+  const usuario = await buscarUsuarioOFallar(id);
+  const turnos = await turnoRepository.listarDeUsuario(id);
+  return { ...usuario, turnos };
 }
 
 async function solicitarCambioEmailPorAdmin(id, email, actor) {
@@ -270,12 +335,36 @@ async function solicitarCambioEmailPorAdmin(id, email, actor) {
 //  - Resto de los datos: ver verificarPuedeEditarDatos.
 async function editarUsuarioPorAdmin(id, cambios, actor) {
   const usuario = await buscarUsuarioOFallar(id);
-  const { rol, ...datos } = cambios;
+  const { rol, turnos, ...datos } = cambios;
   const cambiaRol = rol !== undefined && rol !== usuario.rol;
+  const rolFinal = rol ?? usuario.rol;
 
   verificarPuedeGestionar(actor, usuario);
   if (Object.keys(datos).length > 0) {
     verificarPuedeEditarDatos(actor, usuario);
+  }
+
+  // Turnos: solo administrador o superadmin los cambian.
+  if (turnos !== undefined) {
+    if (!ROLES_ADMINISTRADORES.includes(actor.rol)) {
+      throw new AppError(
+        403,
+        'Solo un administrador puede cambiar los turnos de un usuario',
+        'SIN_PERMISO',
+      );
+    }
+    await validarTurnos(rolFinal, turnos);
+    await verificarNoDejaGruposDeTurnoSinResponsable(id, turnos);
+  } else if (cambiaRol && rolFinal === 'alumno') {
+    // Pasa a alumno sin indicar turnos: tiene que quedar con exactamente uno.
+    const actuales = await turnoRepository.listarDeUsuario(id);
+    if (actuales.length !== 1) {
+      throw new AppError(
+        400,
+        'Un alumno tiene que tener exactamente un turno: indicá cuál le queda',
+        actuales.length === 0 ? 'TURNO_REQUERIDO' : 'UN_SOLO_TURNO',
+      );
+    }
   }
 
   if (cambiaRol) {
@@ -315,7 +404,8 @@ async function editarUsuarioPorAdmin(id, cambios, actor) {
   }
 
   try {
-    return await usuarioRepository.actualizar(id, datos);
+    const actualizado = await usuarioRepository.actualizar(id, datos, turnos);
+    return { ...actualizado, turnos: await turnoRepository.listarDeUsuario(id) };
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') {
       throw errorDuplicado(error);
@@ -412,17 +502,21 @@ async function restablecerPasswordPorAdmin(id, actor) {
 }
 
 // CU01 (flujo principal, paso 2): listado paginado para el administrador.
-async function listarUsuarios({ busqueda, rol, estado, pagina, tamanioPagina }) {
+async function listarUsuarios({ busqueda, rol, estado, turnos, pagina, tamanioPagina }) {
   const { usuarios, total } = await usuarioRepository.listar({
     busqueda,
     rol,
     estado,
+    turnos,
     limite: tamanioPagina,
     offset: (pagina - 1) * tamanioPagina,
   });
 
+  // CU18: referencias de los turnos de cada usuario de la página (ej. ['G1', 'G2']).
+  const referencias = await turnoRepository.referenciasPorUsuario(usuarios.map((u) => u.id));
+
   return {
-    usuarios,
+    usuarios: usuarios.map((usuario) => ({ ...usuario, turnos: referencias[usuario.id] ?? [] })),
     paginacion: {
       pagina,
       tamanioPagina,

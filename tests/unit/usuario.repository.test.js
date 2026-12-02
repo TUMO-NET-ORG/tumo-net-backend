@@ -25,6 +25,27 @@ const consultaConteo = () => pool.query.mock.calls[0];
 const consultaListado = () => pool.query.mock.calls[1];
 
 describe('usuarioRepository.listar', () => {
+  test('con turnos agrega la condición: al menos uno de esos turnos (CU18)', async () => {
+    prepararRespuestas();
+
+    await listar({ turnos: [1, 2] });
+
+    const [sqlConteo, paramsConteo] = consultaConteo();
+    const [sqlListado, paramsListado] = consultaListado();
+    expect(sqlConteo).toContain('ut.turno_id IN (?)');
+    expect(sqlListado).toContain('ut.turno_id IN (?)');
+    expect(paramsConteo).toEqual([[1, 2]]);
+    expect(paramsListado).toEqual([[1, 2], 20, 0]);
+  });
+
+  test('sin turnos no filtra por turno', async () => {
+    prepararRespuestas();
+
+    await listar({ turnos: [] });
+
+    expect(consultaListado()[0]).not.toContain('usuario_turnos');
+  });
+
   test('sin filtro de estado excluye a los dados de baja', async () => {
     prepararRespuestas();
 
@@ -308,5 +329,124 @@ describe('usuarioRepository.contarSuperadminsActivos', () => {
     expect(sql).toContain('u.id <> ?');
     expect(params).toEqual([15]);
     expect(cantidad).toBe(2);
+  });
+});
+
+describe('usuarioRepository.actualizar con turnos (CU18)', () => {
+  function conexionFalsa() {
+    const conexion = {
+      beginTransaction: jest.fn(),
+      commit: jest.fn(),
+      rollback: jest.fn(),
+      release: jest.fn(),
+      execute: jest.fn(),
+      query: jest.fn(),
+    };
+    pool.getConnection.mockResolvedValue(conexion);
+    return conexion;
+  }
+
+  test('sin turnos no abre transacción', async () => {
+    pool.execute
+      .mockResolvedValueOnce([{ affectedRows: 1 }])
+      .mockResolvedValueOnce([[{ id: 15 }]]);
+
+    await usuarioRepository.actualizar(15, { nombre: 'Ana' });
+
+    expect(pool.getConnection).not.toHaveBeenCalled();
+  });
+
+  test('con turnos los reemplaza y lo pasa de grupo de turno, en la misma transacción', async () => {
+    const conexion = conexionFalsa();
+    conexion.execute
+      .mockResolvedValueOnce([{ affectedRows: 1 }]) // UPDATE usuarios
+      .mockResolvedValueOnce([[{ turno_id: 1 }, { turno_id: 3 }]]) // turnos anteriores
+      .mockResolvedValueOnce([{ affectedRows: 2 }]) // DELETE usuario_turnos
+      .mockResolvedValueOnce([[{ id: 15 }]]); // usuario actualizado
+    conexion.query.mockResolvedValue([{ affectedRows: 1 }]);
+
+    await usuarioRepository.actualizar(15, { nombre: 'Ana' }, [1, 2]);
+
+    expect(conexion.execute.mock.calls[2][0]).toMatch(/DELETE FROM usuario_turnos WHERE usuario_id = \?/);
+    const [insertTurnos, quitarGrupos, agregarGrupos] = conexion.query.mock.calls;
+    expect(insertTurnos[1]).toEqual([[[15, 1], [15, 2]]]);
+    // Pierde el turno 3: sale de su grupo. Gana el 2: entra a su grupo. El 1 no cambia.
+    expect(quitarGrupos[0]).toMatch(/DELETE gi FROM grupo_integrantes/);
+    expect(quitarGrupos[1]).toEqual([15, [3]]);
+    expect(agregarGrupos[0]).toMatch(/INSERT IGNORE INTO grupo_integrantes/);
+    expect(agregarGrupos[1]).toEqual([15, [2]]);
+    expect(conexion.commit).toHaveBeenCalled();
+    expect(conexion.release).toHaveBeenCalled();
+  });
+
+  test('con una lista vacía le saca todos los turnos y sus grupos', async () => {
+    const conexion = conexionFalsa();
+    conexion.execute
+      .mockResolvedValueOnce([[{ turno_id: 4 }]]) // turnos anteriores
+      .mockResolvedValueOnce([{ affectedRows: 1 }]) // DELETE usuario_turnos
+      .mockResolvedValueOnce([[{ id: 15 }]]);
+    conexion.query.mockResolvedValue([{ affectedRows: 1 }]);
+
+    await usuarioRepository.actualizar(15, {}, []);
+
+    expect(conexion.execute.mock.calls[1][0]).toMatch(/DELETE FROM usuario_turnos/);
+    // No inserta turnos; solo lo saca del grupo del turno 4.
+    expect(conexion.query).toHaveBeenCalledTimes(1);
+    expect(conexion.query.mock.calls[0][1]).toEqual([15, [4]]);
+    expect(conexion.commit).toHaveBeenCalled();
+  });
+});
+
+describe('usuarioRepository.crearPendientePorAdmin (alta con invitación)', () => {
+  function conexionFalsa() {
+    const conexion = {
+      beginTransaction: jest.fn(),
+      commit: jest.fn(),
+      rollback: jest.fn(),
+      release: jest.fn(),
+      execute: jest.fn(),
+      query: jest.fn().mockResolvedValue([{}]),
+    };
+    pool.getConnection.mockResolvedValue(conexion);
+    return conexion;
+  }
+
+  const usuario = {
+    nombre: 'Lucía', apellido: 'Gómez', documento: '45678905', email: 'lucia@tumo.world',
+    passwordHash: 'hash', idRol: 3, idEstado: 4, turnos: [],
+    invitacion: { tokenHash: 'a'.repeat(64), fechaExpiracion: new Date('2026-12-01T00:00:00Z') },
+  };
+
+  test('guarda el usuario y su invitación en la misma transacción', async () => {
+    const conexion = conexionFalsa();
+    conexion.execute
+      .mockResolvedValueOnce([{ insertId: 15 }]) // INSERT usuarios
+      .mockResolvedValueOnce([[]]) // turnos anteriores (ninguno)
+      .mockResolvedValueOnce([{ affectedRows: 0 }]) // DELETE usuario_turnos
+      .mockResolvedValueOnce([{ affectedRows: 1 }]) // INSERT invitación
+      .mockResolvedValueOnce([[{ id: 15 }]]); // usuario creado
+
+    await usuarioRepository.crearPendientePorAdmin(usuario);
+
+    const [sqlInvitacion, params] = conexion.execute.mock.calls[3];
+    expect(sqlInvitacion).toMatch(/INSERT INTO token_recuperacion/);
+    expect(sqlInvitacion).toContain("'invitacion'");
+    expect(params).toEqual([15, 'a'.repeat(64), usuario.invitacion.fechaExpiracion]);
+    expect(conexion.commit).toHaveBeenCalled();
+  });
+
+  test('si falla la invitación no queda el usuario (rollback)', async () => {
+    const conexion = conexionFalsa();
+    const error = new Error("Unknown column 'tipo' in 'field list'");
+    conexion.execute
+      .mockResolvedValueOnce([{ insertId: 15 }])
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([{ affectedRows: 0 }])
+      .mockRejectedValueOnce(error);
+
+    await expect(usuarioRepository.crearPendientePorAdmin(usuario)).rejects.toBe(error);
+    expect(conexion.rollback).toHaveBeenCalled();
+    expect(conexion.commit).not.toHaveBeenCalled();
+    expect(conexion.release).toHaveBeenCalled();
   });
 });

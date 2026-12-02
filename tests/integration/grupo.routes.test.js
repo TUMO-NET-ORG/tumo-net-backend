@@ -451,3 +451,113 @@ describe('DELETE /api/v1/grupos/:id', () => {
     expect(res.body.error).toBe('GRUPO_NO_ENCONTRADO');
   });
 });
+
+describe('grupos de turno (CU18)', () => {
+  const GRUPO_TURNO = { id: 20, nombre: 'Turno G1 - Martes', tipo: 'turno', turnoId: 7 };
+
+  beforeEach(() => {
+    grupoRepository.buscarPorId.mockResolvedValue(GRUPO_TURNO);
+    grupoRepository.buscarIntegrantes.mockResolvedValue([
+      { id: 1, nombre: 'Admin', apellido: 'TUMO', rol: 'administrador', es_responsable: 1 },
+      { id: 6, nombre: 'Sol', apellido: 'Staff', rol: 'staff', es_responsable: 0 },
+    ]);
+    grupoRepository.actualizarResponsablesDeTurno.mockResolvedValue(true);
+  });
+
+  test('PUT /:id/responsables cambia los responsables y devuelve el grupo', async () => {
+    const res = await request(app)
+      .put(`${URL}/20/responsables`)
+      .set('Authorization', `Bearer ${sesion('administrador')}`)
+      .send({ responsables: [1, 6] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.grupo.tipo).toBe('turno');
+    expect(grupoRepository.actualizarResponsablesDeTurno).toHaveBeenCalledWith(20, 7, [1, 6]);
+  });
+
+  test('PUT /:id/responsables sin responsables responde 400', async () => {
+    const res = await request(app)
+      .put(`${URL}/20/responsables`)
+      .set('Authorization', `Bearer ${sesion('administrador')}`)
+      .send({ responsables: [] });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('DATOS_INVALIDOS');
+  });
+
+  test('DELETE de un grupo de turno responde 400 GRUPO_DE_TURNO', async () => {
+    const res = await request(app)
+      .delete(`${URL}/20`)
+      .set('Authorization', `Bearer ${sesion('administrador')}`);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('GRUPO_DE_TURNO');
+    expect(grupoRepository.darDeBaja).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/v1/grupos?tipo (CU18)', () => {
+  beforeEach(() => {
+    grupoRepository.listar.mockResolvedValue({ grupos: [], total: 0 });
+  });
+
+  test.each(['turno', 'personalizado'])('con tipo=%s pasa el filtro al repositorio', async (tipo) => {
+    const res = await request(app)
+      .get(URL)
+      .query({ tipo })
+      .set('Authorization', `Bearer ${sesion('administrador')}`);
+
+    expect(res.status).toBe(200);
+    expect(grupoRepository.listar).toHaveBeenCalledWith(expect.objectContaining({ tipo }));
+  });
+
+  test('con un tipo inválido responde 400', async () => {
+    const res = await request(app)
+      .get(URL)
+      .query({ tipo: 'otro' })
+      .set('Authorization', `Bearer ${sesion('administrador')}`);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('DATOS_INVALIDOS');
+    expect(grupoRepository.listar).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/v1/grupos/:id/personas (detalle paginado)', () => {
+  beforeEach(() => {
+    grupoRepository.buscarPorId.mockResolvedValue({ id: 10, nombre: 'Robótica', tipo: 'personalizado' });
+    grupoRepository.listarPersonas.mockResolvedValue({
+      personas: [{ id: 2, nombre: 'Ana', apellido: 'Gómez', rol: 'tutor', esResponsable: true }],
+      total: 1,
+    });
+  });
+
+  test('devuelve las personas con su paginación', async () => {
+    const res = await request(app)
+      .get(`${URL}/10/personas`)
+      .query({ pagina: '1', limite: '20', buscar: ' ana ' })
+      .set('Authorization', `Bearer ${sesion('administrador')}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.grupo).toEqual({ id: 10, nombre: 'Robótica', tipo: 'personalizado' });
+    expect(res.body.personas[0]).toMatchObject({ id: 2, esResponsable: true });
+    expect(res.body.paginacion).toEqual({ pagina: 1, limite: 20, total: 1, totalPaginas: 1 });
+    expect(grupoRepository.listarPersonas).toHaveBeenCalledWith({ grupoId: 10, buscar: 'ana', limite: 20, offset: 0 });
+  });
+
+  test('con un límite mayor a 100 responde 400', async () => {
+    const res = await request(app)
+      .get(`${URL}/10/personas`)
+      .query({ limite: '500' })
+      .set('Authorization', `Bearer ${sesion('administrador')}`);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('DATOS_INVALIDOS');
+  });
+
+  test('sin token responde 401', async () => {
+    const res = await request(app).get(`${URL}/10/personas`);
+
+    expect(res.status).toBe(401);
+  });
+});

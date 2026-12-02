@@ -15,8 +15,12 @@ router.get(
   grupoController.listarUsuariosDisponibles,
 );
 router.get('/:id', autenticar, grupoController.obtenerGrupo);
+// Pantalla de detalle: responsables e integrantes paginados, con buscador.
+router.get('/:id/personas', autenticar, grupoController.listarPersonas);
 router.post('/', autenticar, requerirRol(...ROLES_TRABAJADORES), grupoController.crearGrupo);
 router.put('/:id', autenticar, requerirRol(...ROLES_TRABAJADORES), grupoController.editarGrupo);
+// CU18: en los grupos de turno solo se editan los responsables.
+router.put('/:id/responsables', autenticar, requerirRol(...ROLES_TRABAJADORES), grupoController.editarResponsables);
 router.delete('/:id', autenticar, requerirRol(...ROLES_TRABAJADORES), grupoController.borrarGrupo);
 
 module.exports = router;

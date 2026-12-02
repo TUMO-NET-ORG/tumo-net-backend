@@ -3,6 +3,7 @@
 // solo se reemplazan los repositorios (base de datos) y el correo.
 jest.mock('../../src/server/v1/repositories/auth.repository');
 jest.mock('../../src/server/v1/repositories/usuario.repository');
+jest.mock('../../src/server/v1/repositories/turno.repository');
 jest.mock('../../src/server/v1/services/mail.service');
 
 const request = require('supertest');
@@ -10,6 +11,14 @@ const jwt = require('jsonwebtoken');
 const app = require('../../src/app');
 const authRepository = require('../../src/server/v1/repositories/auth.repository');
 const usuarioRepository = require('../../src/server/v1/repositories/usuario.repository');
+
+
+const turnoRepositoryMock = require('../../src/server/v1/repositories/turno.repository');
+beforeEach(() => {
+  turnoRepositoryMock.buscarIdsExistentes.mockImplementation(async (ids) => ids);
+  turnoRepositoryMock.listarDeUsuario.mockResolvedValue([]);
+  turnoRepositoryMock.referenciasPorUsuario.mockResolvedValue({});
+});
 
 const URL = '/api/v1/usuarios';
 
@@ -80,7 +89,7 @@ describe('POST /api/v1/usuarios (CU01 – alta por administrador)', () => {
     const res = await request(app)
       .post(URL)
       .set('Authorization', `Bearer ${sesion(rol)}`)
-      .send(cuerpo({ rol: rolNuevo }));
+      .send(cuerpo({ rol: rolNuevo, ...(rolNuevo === 'alumno' ? { turnos: [1] } : {}) }));
 
     expect(res.status).toBe(202);
     expect(usuarioRepository.crearPendientePorAdmin).toHaveBeenCalled();
@@ -195,7 +204,7 @@ describe('PATCH /api/v1/usuarios/:id (CU01 – edición por administrador)', () 
       .send({ rol: 'tutor' });
 
     expect(res.status).toBe(200);
-    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 4 });
+    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 4 }, undefined);
   });
 
   test('un tutor no puede editar a un staff: 403 ROL_SUPERIOR', async () => {
@@ -218,7 +227,7 @@ describe('PATCH /api/v1/usuarios/:id (CU01 – edición por administrador)', () 
       .send({ nombre: 'Lucía María' });
 
     expect(res.status).toBe(200);
-    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Lucía María' });
+    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Lucía María' }, undefined);
   });
 
   test('como administrador actualiza datos y rol y responde 200', async () => {
@@ -232,7 +241,7 @@ describe('PATCH /api/v1/usuarios/:id (CU01 – edición por administrador)', () 
     expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, {
       nombre: 'Lucía María',
       idRol: 4,
-    });
+    }, undefined);
   });
 
   test.each([
@@ -321,6 +330,7 @@ describe('GET /api/v1/usuarios (CU01 – listado con búsqueda y filtros)', () =
       busqueda: undefined,
       rol: undefined,
       estado: undefined,
+      turnos: [],
       limite: 20,
       offset: 0,
     });
@@ -337,12 +347,38 @@ describe('GET /api/v1/usuarios (CU01 – listado con búsqueda y filtros)', () =
       busqueda: 'lucia',
       rol: 'staff',
       estado: 'dado_de_baja',
+      turnos: [],
       limite: 10,
       offset: 10,
     });
   });
 
+  test('filtra por turnos: ?turnos=1,2 llega como lista de ids (CU18)', async () => {
+    const res = await request(app)
+      .get(URL)
+      .query({ turnos: '1,2,2' })
+      .set('Authorization', `Bearer ${sesion('administrador')}`);
+
+    expect(res.status).toBe(200);
+    expect(usuarioRepository.listar).toHaveBeenCalledWith(
+      expect.objectContaining({ turnos: [1, 2] }),
+    );
+  });
+
+  test('sin turnos elegidos no filtra por turno', async () => {
+    const res = await request(app)
+      .get(URL)
+      .query({ turnos: '' })
+      .set('Authorization', `Bearer ${sesion('administrador')}`);
+
+    expect(res.status).toBe(200);
+    expect(usuarioRepository.listar).toHaveBeenCalledWith(
+      expect.objectContaining({ turnos: [] }),
+    );
+  });
+
   test.each([
+    ['turnos con un valor que no es id', { turnos: '1,abc' }, 'turnos'],
     ['página 0', { pagina: '0' }, 'pagina'],
     ['página no numérica', { pagina: 'dos' }, 'pagina'],
     ['tamaño de página mayor a 100', { tamanioPagina: '500' }, 'tamanioPagina'],

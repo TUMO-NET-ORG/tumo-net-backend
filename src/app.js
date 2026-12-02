@@ -9,6 +9,7 @@ const usuarioRoutes = require('./server/v1/routes/usuario.routes');
 const authRoutes = require('./server/v1/routes/auth.routes');
 const grupoRoutes = require('./server/v1/routes/grupo.routes');
 const publicacionRoutes = require('./server/v1/routes/publicacion.routes');
+const turnoRoutes = require('./server/v1/routes/turno.routes');
 const AppError = require('./server/v1/errors/AppError');
 
 const app = express();
@@ -35,6 +36,7 @@ app.use('/api/v1/usuarios', usuarioRoutes);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/grupos', grupoRoutes);
 app.use('/api/v1/publicaciones', publicacionRoutes);
+app.use('/api/v1/turnos', turnoRoutes);
 
 
 
@@ -44,6 +46,13 @@ app.use((req, res) => {
 });
 
 app.use((error, req, res, next) => {
+  // Cuerpo que no es un JSON válido (lo detecta express.json antes de llegar a la ruta).
+  if (error.type === 'entity.parse.failed') {
+    return res.status(400).json({
+      error: 'JSON_INVALIDO',
+      mensaje: 'El cuerpo de la solicitud no es un JSON válido',
+    });
+  }
   if (error.code === 'LIMIT_FILE_SIZE') {
     return res.status(400).json({
       error: 'IMAGEN_DEMASIADO_GRANDE',

@@ -1,0 +1,83 @@
+// Verifica el SQL de turnos sin una base real: se reemplaza el pool de mysql2.
+jest.mock('../../src/config/db', () => ({
+  query: jest.fn(),
+  execute: jest.fn(),
+  getConnection: jest.fn(),
+}));
+
+const pool = require('../../src/config/db');
+const turnoRepository = require('../../src/server/v1/repositories/turno.repository');
+
+describe('turnoRepository.referenciasPorUsuario (listado de usuarios)', () => {
+  test('agrupa las referencias por usuario en una sola consulta', async () => {
+    pool.query.mockResolvedValue([[
+      { usuarioId: 15, referencia: 'G1' },
+      { usuarioId: 15, referencia: 'G2' },
+      { usuarioId: 16, referencia: 'G1' },
+    ]]);
+
+    const resultado = await turnoRepository.referenciasPorUsuario([15, 16, 17]);
+
+    expect(pool.query).toHaveBeenCalledTimes(1);
+    expect(pool.query.mock.calls[0][1]).toEqual([[15, 16, 17]]);
+    expect(resultado).toEqual({ 15: ['G1', 'G2'], 16: ['G1'] });
+  });
+
+  test('sin usuarios no consulta la base', async () => {
+    await expect(turnoRepository.referenciasPorUsuario([])).resolves.toEqual({});
+    expect(pool.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('turnoRepository.crear (con su grupo de turno)', () => {
+  function conexionFalsa() {
+    const conexion = {
+      beginTransaction: jest.fn(),
+      commit: jest.fn(),
+      rollback: jest.fn(),
+      release: jest.fn(),
+      execute: jest.fn(),
+    };
+    pool.getConnection.mockResolvedValue(conexion);
+    return conexion;
+  }
+
+  test('crea el turno y su grupo "Turno G1 - nombre" en la misma transacción', async () => {
+    const conexion = conexionFalsa();
+    conexion.execute
+      .mockResolvedValueOnce([{ insertId: 7 }]) // turno
+      .mockResolvedValueOnce([{ insertId: 20 }]) // grupo
+      .mockResolvedValueOnce([{ affectedRows: 1 }]); // responsable
+
+    const id = await turnoRepository.crear({ referencia: 'G1', nombre: 'Martes y jueves de 17 a 19', creadoPor: 9 });
+
+    expect(id).toBe(7);
+    expect(conexion.execute.mock.calls[1][1]).toEqual(['Turno G1 - Martes y jueves de 17 a 19', 9, 7]);
+    expect(conexion.commit).toHaveBeenCalled();
+  });
+
+  test('si falla el grupo (nombre repetido) no queda el turno', async () => {
+    const conexion = conexionFalsa();
+    const error = new Error("Duplicate entry for key 'grupos.uk_grupo_nombre'");
+    error.code = 'ER_DUP_ENTRY';
+    conexion.execute.mockResolvedValueOnce([{ insertId: 7 }]).mockRejectedValueOnce(error);
+
+    await expect(turnoRepository.crear({ referencia: 'G1', nombre: 'X', creadoPor: 9 })).rejects.toBe(error);
+    expect(conexion.rollback).toHaveBeenCalled();
+    expect(conexion.commit).not.toHaveBeenCalled();
+    expect(conexion.release).toHaveBeenCalled();
+  });
+});
+
+describe('turnoRepository.listar', () => {
+  test('incluye la cantidad de alumnos de cada turno (sin dados de baja)', async () => {
+    pool.execute.mockResolvedValue([[{ id: 1, referencia: 'G1', nombre: 'Martes', cantidadAlumnos: '12' }]]);
+
+    const turnos = await turnoRepository.listar();
+
+    const [sql] = pool.execute.mock.calls[0];
+    expect(sql).toContain("r.codigo = 'alumno'");
+    expect(sql).toContain("e.codigo <> 'dado_de_baja'");
+    expect(turnos).toEqual([{ id: 1, referencia: 'G1', nombre: 'Martes', cantidadAlumnos: 12 }]);
+  });
+});

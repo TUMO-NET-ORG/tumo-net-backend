@@ -39,8 +39,20 @@ const datosPersonales = {
   urlPortfolio: Joi.string().trim().uri().max(500).allow(null).optional(),
 };
 
+// CU18: ids de turnos. Un alumno tiene exactamente uno y un trabajador cero o
+// más; esa regla depende del rol y la controla el servicio.
+const listaTurnos = Joi.array()
+  .items(Joi.number().integer().positive())
+  .unique()
+  .messages({ 'array.unique': 'Hay un turno repetido' });
+
 const altaUsuarioSchema = Joi.object({
   ...datosPersonales,
+  // El autorregistro crea siempre un alumno: elige un solo turno.
+  turnoId: Joi.number().integer().positive().required().messages({
+    'any.required': 'Elegí un turno',
+    'number.base': 'Elegí un turno',
+  }),
   aceptaTerminos: Joi.valid(true)
     .required()
     .messages({
@@ -60,6 +72,7 @@ const altaUsuarioAdminSchema = Joi.object({
   fotoUrl: datosPersonales.fotoUrl,
   urlPortfolio: datosPersonales.urlPortfolio,
   rol: Joi.string().trim().max(30).required(),
+  turnos: listaTurnos.default([]),
 });
 
 // CU01 (RF1): edición por el administrador. Body parcial (al menos un campo).
@@ -75,6 +88,8 @@ const editarUsuarioSchema = altaUsuarioAdminSchema
     password: Joi.forbidden().messages({
       'any.unknown': 'La contraseña no se puede modificar por esta vía',
     }),
+    // Sin default: si no viene, los turnos no se tocan.
+    turnos: listaTurnos,
   })
   .min(1)
   .messages({
@@ -92,6 +107,15 @@ const listarUsuariosSchema = Joi.object({
   busqueda: Joi.string().trim().max(100).allow(''),
   rol: Joi.string().trim().max(30).allow(''),
   estado: Joi.string().trim().max(30).allow(''),
+  // CU18: ids de turnos separados por coma (?turnos=1,2). Devuelve los usuarios
+  // que están en al menos uno de esos turnos.
+  turnos: Joi.string()
+    .trim()
+    .empty('')
+    .pattern(/^\d+(,\d+)*$/)
+    .messages({ 'string.pattern.base': 'Los turnos tienen que ser ids separados por coma' })
+    .custom((valor) => [...new Set(valor.split(',').map(Number))])
+    .default([]),
   pagina: Joi.number().integer().min(1).default(1),
   tamanioPagina: Joi.number().integer().min(1).max(100).default(20),
 });
