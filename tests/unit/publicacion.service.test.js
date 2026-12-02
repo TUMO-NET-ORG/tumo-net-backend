@@ -11,6 +11,8 @@ const publicacionRepository = require('../../src/server/v1/repositories/publicac
 const palabraRepository = require('../../src/server/v1/repositories/palabraInapropiada.repository');
 const {
   crearPublicacion,
+  listarPublicaciones,
+  darDeBajaPublicacion,
   verificarSinPalabrasInapropiadas,
 } = require('../../src/server/v1/services/publicacion.service');
 
@@ -71,5 +73,56 @@ describe('verificarSinPalabrasInapropiadas', () => {
   test('no hace nada si la lista está vacía', async () => {
     palabraRepository.listarTodas.mockResolvedValue([]);
     await expect(verificarSinPalabrasInapropiadas('tonto')).resolves.toBeUndefined();
+  });
+});
+
+describe('gestión de publicaciones', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('solo administrador o superadmin puede listar publicaciones dadas de baja', async () => {
+    await expect(
+      listarPublicaciones(
+        { pagina: 1, limite: 20, estado: 'dadas_de_baja' },
+        { rol: 'alumno' },
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'SIN_PERMISO_PUBLICACIONES_ELIMINADAS',
+    });
+    expect(publicacionRepository.listar).not.toHaveBeenCalled();
+  });
+
+  test.each(['administrador', 'superadmin'])(
+    '%s puede listar publicaciones dadas de baja',
+    async (rol) => {
+      publicacionRepository.listar.mockResolvedValue({ publicaciones: [], total: 0 });
+
+      const resultado = await listarPublicaciones(
+        { pagina: 1, limite: 20, estado: 'dadas_de_baja' },
+        { rol },
+      );
+
+      expect(resultado.paginacion.total).toBe(0);
+      expect(publicacionRepository.listar).toHaveBeenCalledWith(
+        { pagina: 1, limite: 20, estado: 'dadas_de_baja' },
+      );
+    },
+  );
+
+  test('no permite dar de baja la publicación de otra persona', async () => {
+    publicacionRepository.buscarParaGestionar.mockResolvedValue({
+      usuario_id: 8,
+      activo: 1,
+    });
+
+    await expect(
+      darDeBajaPublicacion(42, 9),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'SIN_PERMISO_PUBLICACION',
+    });
+    expect(publicacionRepository.darDeBaja).not.toHaveBeenCalled();
   });
 });
