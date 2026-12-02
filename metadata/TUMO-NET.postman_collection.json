@@ -153,6 +153,10 @@
 		{
 			"key": "palabra_2_id",
 			"value": ""
+		},
+		{
+			"key": "publicacion_propia_id",
+			"value": ""
 		}
 	],
 	"item": [
@@ -7261,6 +7265,165 @@
 									"pm.test('informa las palabras', function () {",
 									"  pm.expect(pm.response.json().palabras).to.include(pm.collectionVariables.get('palabra_2'));",
 									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "preparar - publicación propia (201)",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/publicaciones",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"publicaciones"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "texto",
+									"value": "Publicación de prueba para editar",
+									"type": "text"
+								},
+								{
+									"key": "disciplina_id",
+									"value": "1",
+									"type": "text"
+								}
+							]
+						},
+						"description": "Crea una publicación del usuario de \"auth / login\" para probar la edición."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 201', function () { pm.response.to.have.status(201); });",
+									"if (pm.response.code === 201) pm.collectionVariables.set('publicacion_propia_id', pm.response.json().publicacion.id);"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "editar publicación con palabra inapropiada (400)",
+					"request": {
+						"method": "PUT",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/publicaciones/{{publicacion_propia_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"publicaciones",
+								"{{publicacion_propia_id}}"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "texto",
+									"value": "Ahora el texto dice {{palabra_2}}",
+									"type": "text"
+								},
+								{
+									"key": "disciplina_id",
+									"value": "1",
+									"type": "text"
+								}
+							]
+						},
+						"description": "CU04-Advertir: al editar también se rechaza e informa las palabras encontradas."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 400', function () { pm.response.to.have.status(400); });",
+									"pm.test('error CONTENIDO_INAPROPIADO', function () { pm.expect(pm.response.json().error).to.eql('CONTENIDO_INAPROPIADO'); });",
+									"pm.test('informa las palabras', function () {",
+									"  pm.expect(pm.response.json().palabras).to.include(pm.collectionVariables.get('palabra_2'));",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "limpiar - dar de baja publicación propia (204)",
+					"request": {
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/publicaciones/{{publicacion_propia_id}}",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"publicaciones",
+								"{{publicacion_propia_id}}"
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 204', function () { pm.response.to.have.status(204); });"
 								]
 							}
 						}

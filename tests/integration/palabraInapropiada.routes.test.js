@@ -260,6 +260,26 @@ describe('POST /api/v1/publicaciones con palabras inapropiadas', () => {
     expect(publicacionRepository.crear).not.toHaveBeenCalled();
   });
 
+  test('al editar una publicación propia agregando una palabra inapropiada responde 400', async () => {
+    // auth() inicia sesión con el usuario 1, que es el dueño de la publicación
+    publicacionRepository.buscarParaGestionar.mockResolvedValue({
+      usuario_id: 1,
+      activo: 1,
+      imagenes: [],
+    });
+
+    const res = await request(app)
+      .put('/api/v1/publicaciones/42')
+      .set(auth('alumno'))
+      .field('texto', 'Ahora dice tonto')
+      .field('disciplina_id', '1');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('CONTENIDO_INAPROPIADO');
+    expect(res.body.palabras).toEqual(['tonto']);
+    expect(publicacionRepository.editar).not.toHaveBeenCalled();
+  });
+
   test('sin palabras inapropiadas se crea (201)', async () => {
     const res = await request(app)
       .post('/api/v1/publicaciones')

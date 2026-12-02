@@ -11,6 +11,7 @@ const publicacionRepository = require('../../src/server/v1/repositories/publicac
 const palabraRepository = require('../../src/server/v1/repositories/palabraInapropiada.repository');
 const {
   crearPublicacion,
+  editarPublicacion,
   listarPublicaciones,
   darDeBajaPublicacion,
   verificarSinPalabrasInapropiadas,
@@ -66,6 +67,50 @@ describe('crearPublicacion', () => {
     await expect(crearPublicacion(DATOS, 5, [])).rejects.toMatchObject({
       code: 'DISCIPLINA_NO_ENCONTRADA',
     });
+  });
+});
+
+// CU04 (RF43) + CU08: al editar se aplica el mismo filtro que al crear.
+describe('editarPublicacion con palabras inapropiadas', () => {
+  const PROPIA = { usuario_id: 5, activo: 1, imagenes: [] };
+
+  beforeEach(() => {
+    publicacionRepository.buscarParaGestionar.mockResolvedValue(PROPIA);
+    publicacionRepository.buscarDisciplina.mockResolvedValue({ id: 1 });
+    publicacionRepository.editar.mockResolvedValue([]);
+    publicacionRepository.buscarPorId.mockResolvedValue({ id: 42, texto: DATOS.texto });
+    palabraRepository.listarTodas.mockResolvedValue(['tonto', 'palabra fea']);
+  });
+
+  const datosEdicion = (cambios = {}) => ({ ...DATOS, imagenes_eliminar: [], ...cambios });
+
+  test('si el texto nuevo tiene palabras inapropiadas responde 400 con las palabras y no la guarda', async () => {
+    const promesa = editarPublicacion(42, datosEdicion({ texto: 'Ahora dice TONTO' }), 5, []);
+
+    await expect(promesa).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'CONTENIDO_INAPROPIADO',
+      extra: { palabras: ['tonto'] },
+    });
+    expect(publicacionRepository.editar).not.toHaveBeenCalled();
+  });
+
+  test('si se rechaza, borra las imágenes nuevas que se subieron', async () => {
+    const archivos = [{ path: '/tmp/nueva.png' }];
+    await expect(
+      editarPublicacion(42, datosEdicion({ texto: 'una palabra fea' }), 5, archivos),
+    ).rejects.toMatchObject({ code: 'CONTENIDO_INAPROPIADO' });
+    expect(fs.promises.unlink).toHaveBeenCalledWith('/tmp/nueva.png');
+  });
+
+  test('con un texto sin palabras inapropiadas la edita', async () => {
+    await expect(editarPublicacion(42, datosEdicion(), 5, [])).resolves.toEqual({
+      id: 42,
+      texto: DATOS.texto,
+    });
+    expect(publicacionRepository.editar).toHaveBeenCalledWith(
+      expect.objectContaining({ publicacionId: 42, usuarioId: 5, texto: DATOS.texto }),
+    );
   });
 });
 
