@@ -175,12 +175,43 @@ async function darDeBajaPublicacion(publicacionId, usuarioId) {
   }
 }
 
+async function borrarPermanentementePublicacion(publicacionId) {
+  const nombresImagenes = await publicacionRepository.borrarPermanentemente(publicacionId);
+  if (nombresImagenes === null) {
+    throw new AppError(
+      404,
+      'La publicación no existe o no está dada de baja',
+      'PUBLICACION_NO_ENCONTRADA',
+    );
+  }
+
+  const archivosNoEliminados = [];
+  for (const nombreArchivo of nombresImagenes) {
+    const rutaArchivo = path.join(
+      process.cwd(),
+      'uploads',
+      'publicaciones',
+      path.basename(nombreArchivo),
+    );
+    try {
+      await fs.promises.unlink(rutaArchivo);
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        console.error('No se pudo borrar un archivo de publicación:', error.message);
+        archivosNoEliminados.push(nombreArchivo);
+      }
+    }
+  }
+  return { archivosNoEliminados };
+}
+
 module.exports = {
   listarDisciplinas,
   listarPublicaciones,
   crearPublicacion,
   editarPublicacion,
   darDeBajaPublicacion,
+  borrarPermanentementePublicacion,
   verificarSinPalabrasInapropiadas,
   borrarArchivosSubidos,
 };
