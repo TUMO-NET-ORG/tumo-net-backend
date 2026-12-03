@@ -96,10 +96,22 @@ async function darDeBajaPublicacion(req, res) {
   return res.status(204).send();
 }
 
+async function borrarPermanentementePublicacion(req, res) {
+  const validacionId = idPublicacionSchema.validate(req.params);
+  if (validacionId.error) {
+    return responderDatosInvalidos(res, validacionId.error);
+  }
+  const resultado = await publicacionService.borrarPermanentementePublicacion(
+    validacionId.value.id,
+  );
+  return res.status(200).json(resultado);
+}
+
 module.exports = {
   listarDisciplinas,
   listarPublicaciones,
   crearPublicacion,
   editarPublicacion,
   darDeBajaPublicacion,
+  borrarPermanentementePublicacion,
 };

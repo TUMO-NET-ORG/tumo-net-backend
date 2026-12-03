@@ -188,6 +188,41 @@ async function darDeBaja(publicacionId, usuarioId) {
   return resultado.affectedRows > 0;
 }
 
+async function borrarPermanentemente(publicacionId) {
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+    const [[publicacion]] = await conexion.execute(
+      `SELECT id FROM publicaciones
+        WHERE id = ? AND activo = 0
+        FOR UPDATE`,
+      [publicacionId],
+    );
+    if (!publicacion) {
+      await conexion.rollback();
+      return null;
+    }
+
+    const [imagenes] = await conexion.execute(
+      `SELECT nombre_archivo
+         FROM publicacion_imagenes
+        WHERE publicacion_id = ?`,
+      [publicacionId],
+    );
+    await conexion.execute(
+      'DELETE FROM publicaciones WHERE id = ? AND activo = 0',
+      [publicacionId],
+    );
+    await conexion.commit();
+    return imagenes.map((imagen) => imagen.nombre_archivo);
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
+}
+
 async function crear({ usuarioId, disciplinaId, texto, enlaceUrl, archivos }) {
   const conexion = await pool.getConnection();
   try {
@@ -254,4 +289,5 @@ module.exports = {
   buscarParaGestionar,
   editar,
   darDeBaja,
+  borrarPermanentemente,
 };

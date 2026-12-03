@@ -3,6 +3,7 @@ const path = require('path');
 const express = require('express');
 const multer = require('multer');
 const { autenticar } = require('../middleware/auth.middleware');
+const { requerirRol } = require('../middleware/rol.middleware');
 const publicacionController = require('../controllers/publicacion.controller');
 
 const carpetaUploads = path.join(process.cwd(), 'uploads', 'publicaciones');
@@ -37,5 +38,11 @@ router.get('/', autenticar, publicacionController.listarPublicaciones);
 router.post('/', autenticar, upload.array('imagenes', 10), publicacionController.crearPublicacion);
 router.put('/:id', autenticar, upload.array('imagenes', 10), publicacionController.editarPublicacion);
 router.delete('/:id', autenticar, publicacionController.darDeBajaPublicacion);
+router.delete(
+  '/:id/permanente',
+  autenticar,
+  requerirRol('administrador', 'superadmin'),
+  publicacionController.borrarPermanentementePublicacion,
+);
 
 module.exports = router;

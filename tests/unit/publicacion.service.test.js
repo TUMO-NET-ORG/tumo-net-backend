@@ -14,6 +14,7 @@ const {
   editarPublicacion,
   listarPublicaciones,
   darDeBajaPublicacion,
+  borrarPermanentementePublicacion,
   verificarSinPalabrasInapropiadas,
 } = require('../../src/server/v1/services/publicacion.service');
 
@@ -169,5 +170,28 @@ describe('gestión de publicaciones', () => {
       code: 'SIN_PERMISO_PUBLICACION',
     });
     expect(publicacionRepository.darDeBaja).not.toHaveBeenCalled();
+  });
+
+  test('borra definitivamente la publicación y sus imágenes asociadas', async () => {
+    publicacionRepository.borrarPermanentemente.mockResolvedValue(['imagen-1.jpg']);
+
+    await expect(borrarPermanentementePublicacion(42)).resolves.toEqual({
+      archivosNoEliminados: [],
+    });
+
+    expect(publicacionRepository.borrarPermanentemente).toHaveBeenCalledWith(42);
+    expect(fs.promises.unlink).toHaveBeenCalledWith(
+      expect.stringMatching(/[\\/]uploads[\\/]publicaciones[\\/]imagen-1\.jpg$/),
+    );
+  });
+
+  test('no borra definitivamente publicaciones que no estén dadas de baja', async () => {
+    publicacionRepository.borrarPermanentemente.mockResolvedValue(null);
+
+    await expect(borrarPermanentementePublicacion(42)).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'PUBLICACION_NO_ENCONTRADA',
+    });
+    expect(fs.promises.unlink).not.toHaveBeenCalled();
   });
 });
