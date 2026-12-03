@@ -132,6 +132,24 @@ function mockUsuarios() {
 describe('listarGrupos', () => {
   beforeEach(() => {
     grupoRepository.listar.mockResolvedValue({ grupos: [GRUPO], total: 45 });
+    grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue([]);
+  });
+
+  test('un administrador puede gestionar todos los grupos que ve', async () => {
+    const { grupos } = await listarGrupos({ pagina: 1, limite: 20 }, ADMIN);
+
+    expect(grupos[0].puedeGestionar).toBe(true);
+    expect(grupoRepository.buscarGruposDondeEsResponsable).not.toHaveBeenCalled();
+  });
+
+  test('un tutor solo puede gestionar los grupos donde es responsable', async () => {
+    grupoRepository.listar.mockResolvedValue({ grupos: [GRUPO, { ...GRUPO, id: 11 }], total: 2 });
+    grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue([{ id: 11, nombre: 'Otro' }]);
+
+    const { grupos } = await listarGrupos({ pagina: 1, limite: 20 }, TUTOR);
+
+    expect(grupoRepository.buscarGruposDondeEsResponsable).toHaveBeenCalledWith(TUTOR.id);
+    expect(grupos.map((g) => [g.id, g.puedeGestionar])).toEqual([[10, false], [11, true]]);
   });
 
   test.each([ADMIN, { id: 100, rol: 'superadmin' }])('un $rol ve todos los grupos', async (usuario) => {
@@ -160,7 +178,7 @@ describe('listarGrupos', () => {
       offset: 40,
     });
     expect(resultado).toEqual({
-      grupos: [GRUPO],
+      grupos: [{ ...GRUPO, puedeGestionar: true }],
       paginacion: { pagina: 3, limite: 20, total: 45, totalPaginas: 3 },
     });
   });
@@ -492,6 +510,15 @@ describe('listarPersonasDelGrupo (pantalla de detalle)', () => {
       grupoId: 10, buscar: 'ana', limite: 20, offset: 40,
     });
     expect(resultado.paginacion).toEqual({ pagina: 3, limite: 20, total: 45, totalPaginas: 3 });
+  });
+
+  test('un integrante (no responsable) ve el detalle pero no puede gestionarlo', async () => {
+    grupoRepository.esIntegrante.mockResolvedValue(true);
+    grupoRepository.esResponsable.mockResolvedValue(false);
+
+    const { grupo } = await listarPersonasDelGrupo(10, { pagina: 1, limite: 20 }, TUTOR);
+
+    expect(grupo.puedeGestionar).toBe(false);
   });
 
   test('quien no está en el grupo no lo puede ver: 403', async () => {

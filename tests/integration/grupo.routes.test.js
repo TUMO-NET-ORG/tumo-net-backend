@@ -190,6 +190,7 @@ function como(rol, id = 1) {
 describe('GET /api/v1/grupos', () => {
   beforeEach(() => {
     grupoRepository.listar.mockResolvedValue({ grupos: [GRUPO], total: 1 });
+    grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue([]);
   });
 
   test('sin token responde 401', async () => {
@@ -204,7 +205,7 @@ describe('GET /api/v1/grupos', () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
-      grupos: [GRUPO],
+      grupos: [{ ...GRUPO, puedeGestionar: true }],
       paginacion: { pagina: 1, limite: 20, total: 1, totalPaginas: 1 },
     });
     expect(grupoRepository.listar).toHaveBeenCalledWith({
@@ -539,7 +540,7 @@ describe('GET /api/v1/grupos/:id/personas (detalle paginado)', () => {
       .set('Authorization', `Bearer ${sesion('administrador')}`);
 
     expect(res.status).toBe(200);
-    expect(res.body.grupo).toEqual({ id: 10, nombre: 'Robótica', tipo: 'personalizado' });
+    expect(res.body.grupo).toEqual({ id: 10, nombre: 'Robótica', tipo: 'personalizado', puedeGestionar: true });
     expect(res.body.personas[0]).toMatchObject({ id: 2, esResponsable: true });
     expect(res.body.paginacion).toEqual({ pagina: 1, limite: 20, total: 1, totalPaginas: 1 });
     expect(grupoRepository.listarPersonas).toHaveBeenCalledWith({ grupoId: 10, buscar: 'ana', limite: 20, offset: 0 });

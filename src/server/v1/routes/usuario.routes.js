@@ -16,13 +16,13 @@ const { ROLES_TRABAJADORES } = require('../utils/roles');
 
 const router = express.Router();
 
-// Autorregistro público (CU05 / RF6). Siempre crea alumnos.
+// Autorregistro público (CU19). Siempre crea alumnos.
 router.post('/alta', crearUsuario);
 
-// Todas las rutas de gestión están abiertas a los trabajadores (RNF12). El servicio
-// controla la jerarquía: solo se opera sobre usuarios con un rol igual o inferior
-// al propio, y los datos y la contraseña de un trabajador solo los cambia un
-// administrador o superadmin.
+/* Todas las rutas de gestión están abiertas a los trabajadores (RNF12). El servicio
+ controla la jerarquía: solo se opera sobre usuarios con un rol igual o inferior
+ al propio, y los datos y la contraseña de un trabajador solo los cambia un
+ administrador o superadmin.*/
 
 // CU01 (flujo principal, paso 2): listado para el administrador (RNF12).
 router.get('/', autenticar, requerirRol(...ROLES_TRABAJADORES), listarUsuariosAdmin);

@@ -134,8 +134,18 @@ async function listarGrupos({ pagina, limite, buscar, tipo }, usuarioActual) {
     offset: (pagina - 1) * limite, // página 1 -> salta 0, página 2 -> salta 20, etc.
   });
 
+  // Para que la pantalla muestre Editar/Eliminar solo donde se puede (misma regla
+  // que verificarPuedeGestionar): admin y superadmin en todos; el resto, donde es responsable.
+  const esAdministrador = ROLES_ADMINISTRADORES.includes(usuarioActual.rol);
+  const propios = esAdministrador
+    ? null
+    : new Set((await grupoRepository.buscarGruposDondeEsResponsable(usuarioActual.id)).map((g) => g.id));
+
   return {
-    grupos,
+    grupos: grupos.map((grupo) => ({
+      ...grupo,
+      puedeGestionar: esAdministrador || propios.has(grupo.id),
+    })),
     paginacion: {
       pagina,
       limite,
@@ -176,9 +186,18 @@ async function listarPersonasDelGrupo(grupoId, { pagina, limite, buscar }, usuar
     offset: (pagina - 1) * limite,
   });
 
+  const puedeGestionar = ROLES_ADMINISTRADORES.includes(usuarioActual.rol)
+    || await grupoRepository.esResponsable(grupoId, usuarioActual.id);
+
   // Datos básicos del grupo para el encabezado de la pantalla (sin sus personas).
   return {
-    grupo: { id: grupo.id, nombre: grupo.nombre, descripcion: grupo.descripcion, tipo: grupo.tipo },
+    grupo: {
+      id: grupo.id,
+      nombre: grupo.nombre,
+      descripcion: grupo.descripcion,
+      tipo: grupo.tipo,
+      puedeGestionar,
+    },
     personas,
     paginacion: { pagina, limite, total, totalPaginas: Math.ceil(total / limite) },
   };
