@@ -4,6 +4,7 @@
 jest.mock('../../src/server/v1/repositories/auth.repository');
 jest.mock('../../src/server/v1/repositories/usuario.repository');
 jest.mock('../../src/server/v1/repositories/turno.repository');
+jest.mock('../../src/server/v1/repositories/grupo.repository');
 jest.mock('../../src/server/v1/services/mail.service');
 
 const request = require('supertest');
@@ -15,6 +16,9 @@ const usuarioRepository = require('../../src/server/v1/repositories/usuario.repo
 
 const turnoRepositoryMock = require('../../src/server/v1/repositories/turno.repository');
 beforeEach(() => {
+  const grupoRepositoryMock = require('../../src/server/v1/repositories/grupo.repository');
+  grupoRepositoryMock.buscarGruposDondeEsResponsable.mockResolvedValue([]);
+  grupoRepositoryMock.buscarGruposDeTurnoDondeEsUnicoResponsable.mockResolvedValue([]);
   turnoRepositoryMock.buscarIdsExistentes.mockImplementation(async (ids) => ids);
   turnoRepositoryMock.listarDeUsuario.mockResolvedValue([]);
   turnoRepositoryMock.referenciasPorUsuario.mockResolvedValue({});
@@ -70,7 +74,7 @@ describe('POST /api/v1/usuarios (CU01 – alta por administrador)', () => {
     expect(usuarioRepository.crearPendientePorAdmin).not.toHaveBeenCalled();
   });
 
-  test.each(['alumno'])('con rol %s responde 403 (RNF12)', async (rol) => {
+  test.each(['estudiante'])('con rol %s responde 403 (RNF12)', async (rol) => {
     const res = await request(app)
       .post(URL)
       .set('Authorization', `Bearer ${sesion(rol)}`)
@@ -83,20 +87,20 @@ describe('POST /api/v1/usuarios (CU01 – alta por administrador)', () => {
 
   test.each([
     ['staff', 'staff'],
-    ['tutor', 'alumno'],
+    ['tutor', 'estudiante'],
     ['superadmin', 'superadmin'],
   ])('con rol %s puede crear un usuario %s (rol igual o inferior)', async (rol, rolNuevo) => {
     const res = await request(app)
       .post(URL)
       .set('Authorization', `Bearer ${sesion(rol)}`)
-      .send(cuerpo({ rol: rolNuevo, ...(rolNuevo === 'alumno' ? { turnos: [1] } : {}) }));
+      .send(cuerpo({ rol: rolNuevo, ...(rolNuevo === 'estudiante' ? { turnos: [1] } : {}) }));
 
     expect(res.status).toBe(202);
     expect(usuarioRepository.crearPendientePorAdmin).toHaveBeenCalled();
   });
 
   test.each([
-    ['tutor', 'staff'],
+    ['tutor', 'administrador'],
     ['administrador', 'superadmin'],
   ])('con rol %s no puede crear un usuario %s: 403 ROL_SUPERIOR', async (rol, rolNuevo) => {
     const res = await request(app)
@@ -176,7 +180,7 @@ describe('PATCH /api/v1/usuarios/:id (CU01 – edición por administrador)', () 
     expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
   });
 
-  test.each(['alumno'])('con rol %s responde 403 (RNF12)', async (rol) => {
+  test.each(['estudiante'])('con rol %s responde 403 (RNF12)', async (rol) => {
     const res = await request(app)
       .patch(URL_USUARIO)
       .set('Authorization', `Bearer ${sesion(rol)}`)
@@ -197,17 +201,29 @@ describe('PATCH /api/v1/usuarios/:id (CU01 – edición por administrador)', () 
     expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
   });
 
-  test('staff puede cambiar el rol de otro staff a tutor', async () => {
+  test('staff puede pasar a otro staff a tutor: queda responsable de los grupos de turno', async () => {
     const res = await request(app)
       .patch(URL_USUARIO)
       .set('Authorization', `Bearer ${sesion('staff')}`)
       .send({ rol: 'tutor' });
 
     expect(res.status).toBe(200);
-    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 4 }, undefined);
+    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 4 }, undefined, 'agregar');
   });
 
-  test('un tutor no puede editar a un staff: 403 ROL_SUPERIOR', async () => {
+  test('un tutor puede cambiar el rol de un staff (mismo nivel)', async () => {
+    const res = await request(app)
+      .patch(URL_USUARIO)
+      .set('Authorization', `Bearer ${sesion('tutor')}`)
+      .send({ rol: 'lider_taller' });
+
+    expect(res.status).toBe(200);
+    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 4 }, undefined, 'agregar');
+  });
+
+  test('un tutor no puede editar a un administrador: 403 ROL_SUPERIOR', async () => {
+    usuarioRepository.buscarPorId.mockResolvedValue({ id: 15, rol: 'administrador', estado: 'activo' });
+
     const res = await request(app)
       .patch(URL_USUARIO)
       .set('Authorization', `Bearer ${sesion('tutor')}`)
@@ -218,8 +234,20 @@ describe('PATCH /api/v1/usuarios/:id (CU01 – edición por administrador)', () 
     expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
   });
 
-  test('un tutor puede editar los datos de un alumno', async () => {
-    usuarioRepository.buscarPorId.mockResolvedValue({ id: 15, rol: 'alumno', estado: 'activo' });
+  test.each(['staff', 'lider_taller'])('un %s no puede editar a un estudiante: 403', async (rol) => {
+    usuarioRepository.buscarPorId.mockResolvedValue({ id: 15, rol: 'estudiante', estado: 'activo' });
+
+    const res = await request(app)
+      .patch(URL_USUARIO)
+      .set('Authorization', `Bearer ${sesion(rol)}`)
+      .send({ turnos: [2] });
+
+    expect(res.status).toBe(403);
+    expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
+  });
+
+  test('un tutor puede editar los datos de un estudiante', async () => {
+    usuarioRepository.buscarPorId.mockResolvedValue({ id: 15, rol: 'estudiante', estado: 'activo' });
 
     const res = await request(app)
       .patch(URL_USUARIO)
@@ -227,7 +255,7 @@ describe('PATCH /api/v1/usuarios/:id (CU01 – edición por administrador)', () 
       .send({ nombre: 'Lucía María' });
 
     expect(res.status).toBe(200);
-    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Lucía María' }, undefined);
+    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Lucía María' }, undefined, undefined);
   });
 
   test('como administrador actualiza datos y rol y responde 200', async () => {
@@ -241,7 +269,7 @@ describe('PATCH /api/v1/usuarios/:id (CU01 – edición por administrador)', () 
     expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, {
       nombre: 'Lucía María',
       idRol: 4,
-    }, undefined);
+    }, undefined, 'agregar');
   });
 
   test.each([
@@ -301,7 +329,7 @@ describe('GET /api/v1/usuarios (CU01 – listado con búsqueda y filtros)', () =
     expect(usuarioRepository.listar).not.toHaveBeenCalled();
   });
 
-  test.each(['alumno'])('con rol %s responde 403 (RNF12)', async (rol) => {
+  test.each(['estudiante'])('con rol %s responde 403 (RNF12)', async (rol) => {
     const res = await request(app).get(URL).set('Authorization', `Bearer ${sesion(rol)}`);
 
     expect(res.status).toBe(403);
@@ -416,7 +444,7 @@ describe('PATCH /api/v1/usuarios/:id/estado (CU01 – flujo 3.b)', () => {
     expect(usuarioRepository.actualizarEstado).not.toHaveBeenCalled();
   });
 
-  test.each(['alumno'])('con rol %s responde 403 (RNF12)', async (rol) => {
+  test.each(['estudiante'])('con rol %s responde 403 (RNF12)', async (rol) => {
     const res = await request(app)
       .patch(URL_ESTADO)
       .set('Authorization', `Bearer ${sesion(rol)}`)
@@ -436,7 +464,9 @@ describe('PATCH /api/v1/usuarios/:id/estado (CU01 – flujo 3.b)', () => {
     expect(usuarioRepository.actualizarEstado).toHaveBeenCalledWith(15, 3);
   });
 
-  test('un tutor no puede suspender a un staff: 403 ROL_SUPERIOR', async () => {
+  test('un tutor no puede suspender a un administrador: 403 ROL_SUPERIOR', async () => {
+    usuarioRepository.buscarPorId.mockResolvedValue({ id: 15, rol: 'administrador', estado: 'activo' });
+
     const res = await request(app)
       .patch(URL_ESTADO)
       .set('Authorization', `Bearer ${sesion('tutor')}`)
@@ -551,7 +581,7 @@ describe('POST /api/v1/usuarios/:id/restablecer-password (CU01 – flujo 3.a)', 
     expect(usuarioRepository.restablecerPasswordTemporal).not.toHaveBeenCalled();
   });
 
-  test.each(['alumno'])('con rol %s responde 403 (RNF12)', async (rol) => {
+  test.each(['estudiante'])('con rol %s responde 403 (RNF12)', async (rol) => {
     const res = await request(app)
       .post(URL_RESTABLECER)
       .set('Authorization', `Bearer ${sesion(rol)}`);
@@ -572,12 +602,12 @@ describe('POST /api/v1/usuarios/:id/restablecer-password (CU01 – flujo 3.a)', 
     },
   );
 
-  test('staff puede restablecer la contraseña de un alumno', async () => {
-    usuarioRepository.buscarPorId.mockResolvedValue({ id: 15, rol: 'alumno', estado: 'activo' });
+  test('un tutor puede restablecer la contraseña de un estudiante', async () => {
+    usuarioRepository.buscarPorId.mockResolvedValue({ id: 15, rol: 'estudiante', estado: 'activo' });
 
     const res = await request(app)
       .post(URL_RESTABLECER)
-      .set('Authorization', `Bearer ${sesion('staff')}`);
+      .set('Authorization', `Bearer ${sesion('tutor')}`);
 
     expect(res.status).toBe(200);
     expect(res.body.passwordTemporal).toEqual(expect.any(String));

@@ -282,26 +282,36 @@ async function actualizar(grupoId, { nombre, descripcion, responsables, integran
 }
 
 // GRUPOS DE TURNO (CU18)
+// Responsables automáticos: todos los tutores y líderes de taller (no dados de baja).
+// Un administrador puede sumar responsables extra. Integrantes: los estudiantes del turno.
 
-/* Crea el grupo de un turno, con quien crea el turno como responsable.
- Va dentro de la transacción del alta del turno (recibe la conexión). */
+const ROLES_AUTOMATICOS_SQL = "'tutor', 'lider_taller'";
+
+/* Crea el grupo de un turno con todos los tutores y líderes de taller como
+ responsables. Va dentro de la transacción del alta del turno (recibe la conexión). */
 async function crearDeTurno(conexion, { turnoId, nombre, creadoPor }) {
   const [resultado] = await conexion.execute(
     `INSERT INTO grupos (nombre, creado_por, tipo, turno_id) VALUES (?, ?, 'turno', ?)`,
     [nombre, creadoPor, turnoId]
   );
   await conexion.execute(
-    `INSERT INTO grupo_integrantes (grupo_id, usuario_id, es_responsable) VALUES (?, ?, 1)`,
-    [resultado.insertId, creadoPor]
+    `INSERT INTO grupo_integrantes (grupo_id, usuario_id, es_responsable)
+     SELECT ?, u.id, 1
+       FROM usuarios u
+       JOIN roles r ON r.id = u.id_rol
+       JOIN estado_usuario e ON e.id = u.id_estado
+      WHERE r.codigo IN (${ROLES_AUTOMATICOS_SQL}) AND e.codigo <> 'dado_de_baja'`,
+    [resultado.insertId]
   );
   return resultado.insertId;
 }
 
 /* Agrega al usuario como integrante de los grupos de esos turnos. Si ya estaba
- (por ejemplo, como responsable) no lo toca. Va dentro de una transacción. */
+ (por ejemplo, como responsable) no lo toca. Recibe la conexión de una
+ transacción, o null para usar el pool. */
 async function agregarAGruposDeTurnos(conexion, usuarioId, turnoIds) {
   if (turnoIds.length === 0) return;
-  await conexion.query(
+  await (conexion ?? pool).query(
     `INSERT IGNORE INTO grupo_integrantes (grupo_id, usuario_id, es_responsable)
      SELECT g.id, ?, 0 FROM grupos g WHERE g.turno_id IN (?) AND g.activo = 1`,
     [usuarioId, turnoIds]
@@ -320,30 +330,52 @@ async function quitarDeGruposDeTurnos(conexion, usuarioId, turnoIds) {
   );
 }
 
-/* Grupos de esos turnos donde el usuario es el ÚNICO responsable: [{ id, nombre }].
- Al sacarle el turno saldría del grupo y el grupo quedaría sin responsable. */
-async function buscarGruposDeTurnosDondeEsUnicoResponsable(usuarioId, turnoIds) {
-  if (turnoIds.length === 0) return [];
-  const [filas] = await pool.query(
+/* Hace al usuario responsable de todos los grupos de turno (pasa a ser tutor o
+ líder de taller, o se lo reactiva). Recibe la conexión de una transacción, o
+ null para usar el pool. */
+async function agregarComoResponsableDeTurnos(conexion, usuarioId) {
+  await (conexion ?? pool).execute(
+    `INSERT INTO grupo_integrantes (grupo_id, usuario_id, es_responsable)
+     SELECT g.id, ?, 1 FROM grupos g WHERE g.tipo = 'turno' AND g.activo = 1
+     ON DUPLICATE KEY UPDATE es_responsable = 1`,
+    [usuarioId]
+  );
+}
+
+/* Saca al usuario de todos los grupos de turno (deja de ser tutor o líder de
+ taller, o pasa a estudiante). Va dentro de una transacción. */
+async function quitarDeTodosLosGruposDeTurno(conexion, usuarioId) {
+  await conexion.execute(
+    `DELETE gi FROM grupo_integrantes gi
+       JOIN grupos g ON g.id = gi.grupo_id
+      WHERE gi.usuario_id = ? AND g.tipo = 'turno'`,
+    [usuarioId]
+  );
+}
+
+/* Grupos de turno donde el usuario es el ÚNICO responsable: [{ id, nombre }].
+ Si sale de esos grupos, quedarían sin responsable. */
+async function buscarGruposDeTurnoDondeEsUnicoResponsable(usuarioId) {
+  const [filas] = await pool.execute(
     `SELECT g.id, g.nombre
        FROM grupos g
        JOIN grupo_integrantes gi
          ON gi.grupo_id = g.id AND gi.usuario_id = ? AND gi.es_responsable = 1
-      WHERE g.turno_id IN (?) AND g.activo = 1
+      WHERE g.tipo = 'turno' AND g.activo = 1
         AND NOT EXISTS (SELECT 1 FROM grupo_integrantes otro
                          WHERE otro.grupo_id = g.id AND otro.es_responsable = 1
                            AND otro.usuario_id <> ?)
       ORDER BY g.nombre, g.id`,
-    [usuarioId, turnoIds, usuarioId]
+    [usuarioId, usuarioId]
   );
   return filas;
 }
 
-/* Cambia los responsables de un grupo de turno: quedan como responsables
- exactamente los indicados (ya son parte del grupo). Un responsable que deja de
- serlo y no está en el turno (por ejemplo, quien creó el turno) sale del grupo.
- Devuelve false si el grupo ya no existe. */
-async function actualizarResponsablesDeTurno(grupoId, turnoId, responsables) {
+/* Responsables extra de un grupo de turno: quedan exactamente estos, además de los
+ automáticos (tutores y líderes, que no se tocan). Los extras que se sacan salen
+ del grupo (no están en el turno: son trabajadores). Devuelve false si el grupo
+ ya no existe. */
+async function actualizarResponsablesDeTurno(grupoId, extras) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -357,17 +389,21 @@ async function actualizarResponsablesDeTurno(grupoId, turnoId, responsables) {
       return false;
     }
 
-    await conn.query(
-      `UPDATE grupo_integrantes SET es_responsable = (usuario_id IN (?)) WHERE grupo_id = ?`,
-      [responsables, grupoId]
-    );
     await conn.execute(
       `DELETE gi FROM grupo_integrantes gi
-        WHERE gi.grupo_id = ? AND gi.es_responsable = 0
-          AND NOT EXISTS (SELECT 1 FROM usuario_turnos ut
-                           WHERE ut.usuario_id = gi.usuario_id AND ut.turno_id = ?)`,
-      [grupoId, turnoId]
+         JOIN usuarios u ON u.id = gi.usuario_id
+         JOIN roles r ON r.id = u.id_rol
+        WHERE gi.grupo_id = ? AND gi.es_responsable = 1
+          AND r.codigo NOT IN (${ROLES_AUTOMATICOS_SQL})`,
+      [grupoId]
     );
+    if (extras.length > 0) {
+      await conn.query(
+        `INSERT INTO grupo_integrantes (grupo_id, usuario_id, es_responsable) VALUES ?
+         ON DUPLICATE KEY UPDATE es_responsable = 1`,
+        [extras.map((usuarioId) => [grupoId, usuarioId, 1])]
+      );
+    }
 
     await conn.commit();
     return true;
@@ -394,12 +430,13 @@ async function darDeBaja(grupoId) {
 }
 
 /* Grupos activos donde el usuario es responsable: [{ id, nombre }]. */
-async function buscarGruposDondeEsResponsable(usuarioId) {
+async function buscarGruposDondeEsResponsable(usuarioId, { soloPersonalizados = false } = {}) {
   const [filas] = await pool.execute(
-    `SELECT g.id, g.nombre
+    `SELECT g.id, g.nombre, g.tipo
        FROM grupos g
        JOIN grupo_integrantes gi ON gi.grupo_id = g.id
       WHERE gi.usuario_id = ? AND gi.es_responsable = 1 AND g.activo = 1
+        ${soloPersonalizados ? "AND g.tipo = 'personalizado'" : ''}
       ORDER BY g.nombre, g.id`,
     [usuarioId]
   );
@@ -465,5 +502,7 @@ module.exports = {
   agregarAGruposDeTurnos,
   quitarDeGruposDeTurnos,
   actualizarResponsablesDeTurno,
-  buscarGruposDeTurnosDondeEsUnicoResponsable,
+  agregarComoResponsableDeTurnos,
+  quitarDeTodosLosGruposDeTurno,
+  buscarGruposDeTurnoDondeEsUnicoResponsable,
 };

@@ -28,7 +28,7 @@ beforeEach(() => {
   turnoRepositoryMock.buscarIdsExistentes.mockImplementation(async (ids) => ids);
   turnoRepositoryMock.listarDeUsuario.mockResolvedValue([]);
   turnoRepositoryMock.referenciasPorUsuario.mockResolvedValue({});
-  grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable.mockResolvedValue([]);
+  grupoRepository.buscarGruposDeTurnoDondeEsUnicoResponsable.mockResolvedValue([]);
 });
 
 // Quien hace el cambio (req.usuario), según su rol.
@@ -37,6 +37,7 @@ const ACTORES = {
   administrador: { id: 1, rol: 'administrador' },
   staff: { id: 2, rol: 'staff' },
   tutor: { id: 3, rol: 'tutor' },
+  lider_taller: { id: 4, rol: 'lider_taller' },
 };
 
 function datosAlta(cambios = {}) {
@@ -189,12 +190,15 @@ describe('crearUsuarioPorAdmin (CU01 – alta individual, RF1)', () => {
 
   test.each([
     ['staff', 'staff'],
-    ['staff', 'alumno'],
-    ['tutor', 'tutor'],
+    // staff, tutor y líder de taller están en el mismo nivel
+    ['staff', 'tutor'],
+    ['tutor', 'lider_taller'],
+    ['lider_taller', 'staff'],
+    ['tutor', 'estudiante'],
     ['administrador', 'administrador'],
     ['superadmin', 'superadmin'],
   ])('%s puede crear un usuario %s (rol igual o inferior)', async (actor, rol) => {
-    const turnos = rol === 'alumno' ? [1] : [];
+    const turnos = rol === 'estudiante' ? [1] : [];
     await crearUsuarioPorAdmin(datosAlta({ rol, turnos }), ACTORES[actor]);
 
     expect(usuarioRepository.crearPendientePorAdmin).toHaveBeenCalled();
@@ -208,7 +212,7 @@ describe('crearUsuarioPorAdmin (CU01 – alta individual, RF1)', () => {
   });
 
   test.each([
-    ['tutor', 'staff'],
+    ['tutor', 'administrador'],
     ['staff', 'administrador'],
     ['administrador', 'superadmin'],
   ])('%s no puede crear un usuario %s: 403 ROL_SUPERIOR', async (actor, rol) => {
@@ -216,6 +220,26 @@ describe('crearUsuarioPorAdmin (CU01 – alta individual, RF1)', () => {
       crearUsuarioPorAdmin(datosAlta({ rol }), ACTORES[actor]),
     ).rejects.toMatchObject({ statusCode: 403, code: 'ROL_SUPERIOR' });
     expect(usuarioRepository.crearPendientePorAdmin).not.toHaveBeenCalled();
+  });
+
+  test.each(['staff', 'lider_taller'])('%s no puede crear estudiantes: 403 SIN_PERMISO', async (actor) => {
+    await expect(
+      crearUsuarioPorAdmin(datosAlta({ rol: 'estudiante', turnos: [1] }), ACTORES[actor]),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO' });
+    expect(usuarioRepository.crearPendientePorAdmin).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['tutor', true],
+    ['lider_taller', true],
+    ['staff', false],
+    ['administrador', false],
+  ])('un %s nuevo es responsable de los grupos de turno: %s', async (rol, esperado) => {
+    await crearUsuarioPorAdmin(datosAlta({ rol }), ACTORES.superadmin);
+
+    expect(usuarioRepository.crearPendientePorAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({ responsableDeTurnos: esperado }),
+    );
   });
 });
 
@@ -231,37 +255,33 @@ describe('editarUsuarioPorAdmin (CU01 – edición por el administrador, RF1)', 
   test('actualiza los datos indicados y devuelve el usuario', async () => {
     const usuario = await editarUsuarioPorAdmin(15, { nombre: 'Lucía María' }, admin);
 
-    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Lucía María' }, undefined);
+    expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Lucía María' }, undefined, undefined);
     expect(usuarioRepository.buscarIdsPorCodigo).not.toHaveBeenCalled();
     expect(usuario.nombre).toBe('Lucía María');
   });
 
-  test('traduce el rol a su id para cambiar un dato que el alumno no puede editar', async () => {
-    // Pasa a alumno: ya tiene exactamente un turno, así que no hace falta indicarlo.
-    turnoRepositoryMock.listarDeUsuario.mockResolvedValue([{ id: 1, referencia: 'G1', nombre: 'Martes' }]);
+  test('traduce el rol a su id; un tutor que pasa a estudiante sale de los grupos de turno', async () => {
     grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue([]);
 
-    await editarUsuarioPorAdmin(15, { rol: 'alumno', email: 'otra@tumo.world' }, admin);
+    await editarUsuarioPorAdmin(15, { rol: 'estudiante', turnos: [1], email: 'otra@tumo.world' }, admin);
 
-    expect(usuarioRepository.buscarIdsPorCodigo).toHaveBeenCalledWith('alumno', 'activo');
+    expect(usuarioRepository.buscarIdsPorCodigo).toHaveBeenCalledWith('estudiante', 'activo');
     expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, {
       email: 'otra@tumo.world',
       idRol: 2,
-    }, undefined);
+    }, [1], 'quitar');
   });
 
-  test('no deja pasar a alumno a quien es responsable de algún grupo', async () => {
-    // Pasa a alumno: ya tiene exactamente un turno, así que no hace falta indicarlo.
-    turnoRepositoryMock.listarDeUsuario.mockResolvedValue([{ id: 1, referencia: 'G1', nombre: 'Martes' }]);
+  test('no deja pasar a estudiante a quien es responsable de algún grupo personalizado', async () => {
     const grupos = [{ id: 7, nombre: 'Robótica' }];
     grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue(grupos);
 
-    await expect(editarUsuarioPorAdmin(15, { rol: 'alumno' }, admin)).rejects.toMatchObject({
+    await expect(editarUsuarioPorAdmin(15, { rol: 'estudiante', turnos: [1] }, admin)).rejects.toMatchObject({
       statusCode: 409,
       code: 'RESPONSABLE_DE_GRUPOS',
       extra: { grupos },
     });
-    expect(grupoRepository.buscarGruposDondeEsResponsable).toHaveBeenCalledWith(15);
+    expect(grupoRepository.buscarGruposDondeEsResponsable).toHaveBeenCalledWith(15, { soloPersonalizados: true });
     expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
   });
 
@@ -330,19 +350,19 @@ describe('editarUsuarioPorAdmin (CU01 – edición por el administrador, RF1)', 
   });
 
   describe('jerarquía de roles', () => {
-    test('un tutor puede cambiar el rol de un alumno hasta tutor', async () => {
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'alumno' }));
+    test('un tutor puede pasar a un estudiante a tutor: pierde el turno y es responsable de los grupos de turno', async () => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
 
       await editarUsuarioPorAdmin(15, { rol: 'tutor' }, ACTORES.tutor);
 
-      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 2 }, undefined);
+      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 2 }, [], 'agregar');
     });
 
     test('un tutor no puede asignar un rol superior al suyo: 403 ROL_SUPERIOR', async () => {
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'alumno' }));
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
 
       await expect(
-        editarUsuarioPorAdmin(15, { rol: 'staff' }, ACTORES.tutor),
+        editarUsuarioPorAdmin(15, { rol: 'administrador' }, ACTORES.tutor),
       ).rejects.toMatchObject({ statusCode: 403, code: 'ROL_SUPERIOR' });
       expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
     });
@@ -361,19 +381,28 @@ describe('editarUsuarioPorAdmin (CU01 – edición por el administrador, RF1)', 
 
       await editarUsuarioPorAdmin(15, { nombre: 'Otro' }, admin);
 
-      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Otro' }, undefined);
+      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Otro' }, undefined, undefined);
     });
 
-    test.each(['staff', 'tutor'])(
-      '%s puede editar los datos de un alumno',
-      async (actor) => {
-        usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'alumno' }));
+    test('un tutor puede editar los datos de un estudiante', async () => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
 
-        await editarUsuarioPorAdmin(15, { nombre: 'Otro' }, ACTORES[actor]);
+      await editarUsuarioPorAdmin(15, { nombre: 'Otro' }, ACTORES.tutor);
 
-        expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Otro' }, undefined);
-      },
-    );
+      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { nombre: 'Otro' }, undefined, undefined);
+    });
+
+    test.each(['staff', 'lider_taller'])('%s no puede editar nada de un estudiante: 403 SIN_PERMISO', async (actor) => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
+
+      await expect(
+        editarUsuarioPorAdmin(15, { nombre: 'Otro' }, ACTORES[actor]),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO' });
+      await expect(
+        editarUsuarioPorAdmin(15, { turnos: [2] }, ACTORES[actor]),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO' });
+      expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
+    });
 
     test('staff no puede editar los datos de un trabajador: 403 SIN_PERMISO', async () => {
       usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'tutor' }));
@@ -384,12 +413,32 @@ describe('editarUsuarioPorAdmin (CU01 – edición por el administrador, RF1)', 
       expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
     });
 
-    test('staff sí puede cambiar solo el rol de un trabajador inferior', async () => {
+    test('staff puede cambiar el rol de un tutor (mismo nivel): deja de ser responsable de los grupos de turno', async () => {
       usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'tutor' }));
 
       await editarUsuarioPorAdmin(15, { rol: 'staff' }, ACTORES.staff);
 
-      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 2 }, undefined);
+      expect(grupoRepository.buscarGruposDeTurnoDondeEsUnicoResponsable).toHaveBeenCalledWith(15);
+      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 2 }, undefined, 'quitar');
+    });
+
+    test('un tutor que es el único responsable de un grupo de turno no puede dejar de ser tutor: 409', async () => {
+      const grupos = [{ id: 20, nombre: 'Turno G1 - Martes' }];
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'tutor' }));
+      grupoRepository.buscarGruposDeTurnoDondeEsUnicoResponsable.mockResolvedValue(grupos);
+
+      await expect(
+        editarUsuarioPorAdmin(15, { rol: 'staff' }, ACTORES.administrador),
+      ).rejects.toMatchObject({ statusCode: 409, code: 'UNICO_RESPONSABLE_DE_GRUPOS', extra: { grupos } });
+      expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
+    });
+
+    test('pasar de tutor a líder de taller no cambia los grupos de turno', async () => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'tutor' }));
+
+      await editarUsuarioPorAdmin(15, { rol: 'lider_taller' }, ACTORES.administrador);
+
+      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 2 }, undefined, undefined);
     });
 
     test('no se le puede quitar el rol al único superadmin activo: 400 ULTIMO_SUPERADMIN', async () => {
@@ -541,14 +590,59 @@ describe('cambiarEstadoPorAdmin (CU01 – flujo 3.b, RF2)', () => {
     expect(usuarioRepository.actualizarEstado).toHaveBeenCalledWith(15, 3);
   });
 
-  test('un tutor no puede cambiar el estado de un staff: 403 ROL_SUPERIOR', async () => {
+  test('un tutor puede suspender a un staff (mismo nivel)', async () => {
     usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'staff' }));
+    usuarioRepository.actualizarEstado.mockResolvedValue(usuarioCreado({ estado: 'suspendido' }));
+
+    await cambiarEstadoPorAdmin(15, 'suspendido', ACTORES.tutor);
+
+    expect(usuarioRepository.actualizarEstado).toHaveBeenCalledWith(15, 3);
+  });
+
+  test('un tutor no puede cambiar el estado de un administrador: 403 ROL_SUPERIOR', async () => {
+    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'administrador' }));
 
     await expect(cambiarEstadoPorAdmin(15, 'suspendido', ACTORES.tutor)).rejects.toMatchObject({
       statusCode: 403,
       code: 'ROL_SUPERIOR',
     });
     expect(usuarioRepository.actualizarEstado).not.toHaveBeenCalled();
+  });
+
+  test.each(['staff', 'lider_taller'])('%s no puede cambiar el estado de un estudiante: 403 SIN_PERMISO', async (actor) => {
+    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
+
+    await expect(cambiarEstadoPorAdmin(15, 'suspendido', ACTORES[actor])).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'SIN_PERMISO',
+    });
+  });
+
+  test.each([
+    ['un tutor', 'tutor', 'agregarComoResponsableDeTurnos'],
+    ['un estudiante', 'estudiante', 'agregarAGruposDeTurnos'],
+  ])('al reactivar a %s dado de baja vuelve a sus grupos de turno', async (_caso, rol, funcion) => {
+    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol, estado: 'dado_de_baja' }));
+    usuarioRepository.actualizarEstado.mockResolvedValue(usuarioCreado({ rol, estado: 'activo' }));
+    turnoRepositoryMock.listarDeUsuario.mockResolvedValue([{ id: 7, referencia: 'G1', nombre: 'Martes' }]);
+
+    await cambiarEstadoPorAdmin(15, 'activo', ACTORES.administrador);
+
+    expect(grupoRepository[funcion]).toHaveBeenCalled();
+    if (rol === 'estudiante') {
+      expect(grupoRepository.agregarAGruposDeTurnos).toHaveBeenCalledWith(null, 15, [7]);
+    } else {
+      expect(grupoRepository.agregarComoResponsableDeTurnos).toHaveBeenCalledWith(null, 15);
+    }
+  });
+
+  test('al reactivar a alguien que estaba suspendido no se tocan los grupos', async () => {
+    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'tutor', estado: 'suspendido' }));
+    usuarioRepository.actualizarEstado.mockResolvedValue(usuarioCreado({ estado: 'activo' }));
+
+    await cambiarEstadoPorAdmin(15, 'activo', ACTORES.administrador);
+
+    expect(grupoRepository.agregarComoResponsableDeTurnos).not.toHaveBeenCalled();
   });
 
   test.each(['suspendido', 'inactivo', 'dado_de_baja'])(
@@ -654,12 +748,22 @@ describe('restablecerPasswordPorAdmin (CU01 – flujo 3.a, RF4)', () => {
     expect(primera.passwordTemporal).not.toBe(segunda.passwordTemporal);
   });
 
-  test('staff puede restablecer la contraseña de un alumno', async () => {
-    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'alumno' }));
+  test('un tutor puede restablecer la contraseña de un estudiante', async () => {
+    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
 
-    await restablecerPasswordPorAdmin(15, ACTORES.staff);
+    await restablecerPasswordPorAdmin(15, ACTORES.tutor);
 
     expect(usuarioRepository.restablecerPasswordTemporal).toHaveBeenCalled();
+  });
+
+  test.each(['staff', 'lider_taller'])('%s no puede restablecer la de un estudiante: 403 SIN_PERMISO', async (actor) => {
+    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
+
+    await expect(restablecerPasswordPorAdmin(15, ACTORES[actor])).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'SIN_PERMISO',
+    });
+    expect(usuarioRepository.restablecerPasswordTemporal).not.toHaveBeenCalled();
   });
 
   test('staff no puede restablecer la contraseña de un trabajador: 403 SIN_PERMISO', async () => {
@@ -711,8 +815,8 @@ describe('solicitarCambioEmailPorAdmin (jerarquía de roles)', () => {
     expect(authRepository.crearTokenAccion).not.toHaveBeenCalled();
   });
 
-  test('un tutor puede cambiar el email de un alumno', async () => {
-    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'alumno' }));
+  test('un tutor puede cambiar el email de un estudiante', async () => {
+    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
     authRepository.buscarPorEmail.mockResolvedValue(undefined);
 
     await solicitarCambioEmailPorAdmin(15, 'nuevo@tumo.world', ACTORES.tutor);
@@ -737,8 +841,8 @@ describe('turnos de los usuarios (CU18)', () => {
       password: 'Contrasena123', aceptaTerminos: true, versionTerminos: '1.0', turnoId: 1,
     };
 
-    test('guarda el alumno con el turno elegido', async () => {
-      usuarioRepository.crearConVerificacion.mockResolvedValue(usuarioCreado({ rol: 'alumno' }));
+    test('guarda el estudiante con el turno elegido', async () => {
+      usuarioRepository.crearConVerificacion.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
 
       await darDeAltaUsuario(registro);
 
@@ -759,61 +863,53 @@ describe('turnos de los usuarios (CU18)', () => {
   });
 
   describe('alta por un trabajador', () => {
-    test('un alumno sin turno: 400 TURNO_REQUERIDO', async () => {
+    test('un estudiante sin turno: 400 TURNO_REQUERIDO', async () => {
       await expect(
-        crearUsuarioPorAdmin(datosAlta({ rol: 'alumno', turnos: [] }), ACTORES.administrador),
+        crearUsuarioPorAdmin(datosAlta({ rol: 'estudiante', turnos: [] }), ACTORES.administrador),
       ).rejects.toMatchObject({ statusCode: 400, code: 'TURNO_REQUERIDO' });
       expect(usuarioRepository.crearPendientePorAdmin).not.toHaveBeenCalled();
     });
 
-    test('un alumno con dos turnos: 400 UN_SOLO_TURNO', async () => {
+    test('un estudiante con dos turnos: 400 UN_SOLO_TURNO', async () => {
       await expect(
-        crearUsuarioPorAdmin(datosAlta({ rol: 'alumno', turnos: [1, 2] }), ACTORES.administrador),
+        crearUsuarioPorAdmin(datosAlta({ rol: 'estudiante', turnos: [1, 2] }), ACTORES.administrador),
       ).rejects.toMatchObject({ statusCode: 400, code: 'UN_SOLO_TURNO' });
     });
 
-    test.each(['staff', 'tutor'])('%s puede elegir el turno de un alumno nuevo', async (actor) => {
-      await crearUsuarioPorAdmin(datosAlta({ rol: 'alumno', turnos: [1] }), ACTORES[actor]);
+    test.each(['tutor', 'administrador', 'superadmin'])('un %s elige el turno de un estudiante nuevo', async (actor) => {
+      await crearUsuarioPorAdmin(datosAlta({ rol: 'estudiante', turnos: [1] }), ACTORES[actor]);
 
       expect(usuarioRepository.crearPendientePorAdmin).toHaveBeenCalledWith(
         expect.objectContaining({ turnos: [1] }),
       );
     });
 
-    test('un administrador asigna varios turnos a un trabajador', async () => {
-      await crearUsuarioPorAdmin(datosAlta({ rol: 'staff', turnos: [1, 2, 3] }), ACTORES.administrador);
-
-      expect(usuarioRepository.crearPendientePorAdmin).toHaveBeenCalledWith(
-        expect.objectContaining({ turnos: [1, 2, 3] }),
-      );
+    test('un trabajador no tiene turno: 400 TRABAJADOR_SIN_TURNO', async () => {
+      await expect(
+        crearUsuarioPorAdmin(datosAlta({ rol: 'staff', turnos: [1] }), ACTORES.administrador),
+      ).rejects.toMatchObject({ statusCode: 400, code: 'TRABAJADOR_SIN_TURNO' });
+      expect(usuarioRepository.crearPendientePorAdmin).not.toHaveBeenCalled();
     });
 
-    test('un trabajador puede quedar sin turnos', async () => {
-      await crearUsuarioPorAdmin(datosAlta({ rol: 'tutor', turnos: [] }), ACTORES.staff);
+    test('un trabajador se crea sin turnos', async () => {
+      await crearUsuarioPorAdmin(datosAlta({ rol: 'tutor', turnos: [] }), ACTORES.administrador);
 
       expect(usuarioRepository.crearPendientePorAdmin).toHaveBeenCalledWith(
         expect.objectContaining({ turnos: [] }),
       );
     });
 
-    test('staff no puede asignar turnos a un trabajador: 403 SIN_PERMISO', async () => {
-      await expect(
-        crearUsuarioPorAdmin(datosAlta({ rol: 'tutor', turnos: [1] }), ACTORES.staff),
-      ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO' });
-      expect(usuarioRepository.crearPendientePorAdmin).not.toHaveBeenCalled();
-    });
-
     test('con un turno que no existe: 400 TURNOS_INEXISTENTES', async () => {
-      turnoRepositoryMock.buscarIdsExistentes.mockResolvedValue([1]);
+      turnoRepositoryMock.buscarIdsExistentes.mockResolvedValue([]);
 
       await expect(
-        crearUsuarioPorAdmin(datosAlta({ rol: 'staff', turnos: [1, 99] }), ACTORES.administrador),
+        crearUsuarioPorAdmin(datosAlta({ rol: 'estudiante', turnos: [99] }), ACTORES.administrador),
       ).rejects.toMatchObject({ statusCode: 400, code: 'TURNOS_INEXISTENTES' });
     });
   });
 
   test('el detalle de un usuario incluye sus turnos', async () => {
-    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado());
+    usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
     turnoRepositoryMock.listarDeUsuario.mockResolvedValue([TURNO_G1]);
 
     const usuario = await obtenerUsuarioPorAdmin(15);
@@ -822,8 +918,16 @@ describe('turnos de los usuarios (CU18)', () => {
   });
 
   describe('edición', () => {
-    test.each(['staff', 'tutor'])('%s no puede cambiar turnos, ni de un alumno: 403', async (actor) => {
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'alumno' }));
+    test.each(['tutor', 'administrador'])('un %s cambia el turno de un estudiante', async (actor) => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
+
+      await editarUsuarioPorAdmin(15, { turnos: [2] }, ACTORES[actor]);
+
+      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, {}, [2], undefined);
+    });
+
+    test.each(['staff', 'lider_taller'])('un %s no puede cambiar el turno de un estudiante: 403', async (actor) => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
 
       await expect(
         editarUsuarioPorAdmin(15, { turnos: [2] }, ACTORES[actor]),
@@ -831,79 +935,52 @@ describe('turnos de los usuarios (CU18)', () => {
       expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
     });
 
-    test('un administrador cambia el turno de un alumno', async () => {
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'alumno' }));
-
-      await editarUsuarioPorAdmin(15, { turnos: [2] }, ACTORES.administrador);
-
-      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, {}, [2]);
-    });
-
-    test('a un alumno no se le pueden dejar dos turnos: 400 UN_SOLO_TURNO', async () => {
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'alumno' }));
+    test('a un estudiante no se le pueden dejar dos turnos: 400 UN_SOLO_TURNO', async () => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
 
       await expect(
         editarUsuarioPorAdmin(15, { turnos: [1, 2] }, ACTORES.superadmin),
       ).rejects.toMatchObject({ statusCode: 400, code: 'UN_SOLO_TURNO' });
     });
 
-    test('un administrador deja varios turnos a un trabajador', async () => {
+    test('a un trabajador no se le asignan turnos: 400 TRABAJADOR_SIN_TURNO', async () => {
       usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'staff' }));
 
-      await editarUsuarioPorAdmin(15, { turnos: [1, 2, 3] }, ACTORES.administrador);
-
-      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, {}, [1, 2, 3]);
-    });
-
-    test('pasar a alumno a quien tiene varios turnos sin elegir uno: 400 UN_SOLO_TURNO', async () => {
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'tutor' }));
-      turnoRepositoryMock.listarDeUsuario.mockResolvedValue([TURNO_G1, { ...TURNO_G1, id: 2 }]);
-
       await expect(
-        editarUsuarioPorAdmin(15, { rol: 'alumno' }, ACTORES.administrador),
-      ).rejects.toMatchObject({ statusCode: 400, code: 'UN_SOLO_TURNO' });
+        editarUsuarioPorAdmin(15, { turnos: [1] }, ACTORES.administrador),
+      ).rejects.toMatchObject({ statusCode: 400, code: 'TRABAJADOR_SIN_TURNO' });
       expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
     });
 
-    test('pasar a alumno indicando su único turno', async () => {
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'tutor' }));
+    test('pasar a estudiante sin indicar el turno: 400 TURNO_REQUERIDO', async () => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'staff' }));
+
+      await expect(
+        editarUsuarioPorAdmin(15, { rol: 'estudiante' }, ACTORES.administrador),
+      ).rejects.toMatchObject({ statusCode: 400, code: 'TURNO_REQUERIDO' });
+      expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
+    });
+
+    test('pasar un staff a estudiante indicando su turno', async () => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'staff' }));
       grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue([]);
 
-      await editarUsuarioPorAdmin(15, { rol: 'alumno', turnos: [1] }, ACTORES.administrador);
+      await editarUsuarioPorAdmin(15, { rol: 'estudiante', turnos: [1] }, ACTORES.administrador);
 
-      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 2 }, [1]);
+      // Sale de los grupos de turno (por si era responsable extra) y entra al de su turno.
+      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 2 }, [1], 'quitar');
     });
 
-    test('no se le saca un turno si es el único responsable de su grupo: 409', async () => {
-      const grupos = [{ id: 20, nombre: 'Turno G1 - Martes y jueves de 17 a 19' }];
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'staff' }));
-      turnoRepositoryMock.listarDeUsuario.mockResolvedValue([TURNO_G1, { ...TURNO_G1, id: 2 }]);
-      grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable.mockResolvedValue(grupos);
+    test('pasar un estudiante a staff: pierde su turno', async () => {
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
 
-      await expect(
-        editarUsuarioPorAdmin(15, { turnos: [2] }, ACTORES.administrador),
-      ).rejects.toMatchObject({
-        statusCode: 409,
-        code: 'UNICO_RESPONSABLE_DE_GRUPOS',
-        extra: { grupos },
-      });
-      // Solo se revisa el turno que pierde (el 1); el 2 lo conserva.
-      expect(grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable).toHaveBeenCalledWith(15, [1]);
-      expect(usuarioRepository.actualizar).not.toHaveBeenCalled();
-    });
+      await editarUsuarioPorAdmin(15, { rol: 'staff' }, ACTORES.administrador);
 
-    test('si no pierde ningún turno no revisa los responsables', async () => {
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'staff' }));
-      turnoRepositoryMock.listarDeUsuario.mockResolvedValue([TURNO_G1]);
-
-      await editarUsuarioPorAdmin(15, { turnos: [1, 2] }, ACTORES.administrador);
-
-      expect(grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable).not.toHaveBeenCalled();
-      expect(usuarioRepository.actualizar).toHaveBeenCalled();
+      expect(usuarioRepository.actualizar).toHaveBeenCalledWith(15, { idRol: 2 }, [], undefined);
     });
 
     test('la respuesta incluye los turnos actualizados', async () => {
-      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'staff' }));
+      usuarioRepository.buscarPorId.mockResolvedValue(usuarioCreado({ rol: 'estudiante' }));
       turnoRepositoryMock.listarDeUsuario.mockResolvedValue([TURNO_G1]);
 
       const usuario = await editarUsuarioPorAdmin(15, { turnos: [1] }, ACTORES.administrador);

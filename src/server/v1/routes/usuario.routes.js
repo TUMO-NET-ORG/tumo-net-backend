@@ -16,7 +16,7 @@ const { ROLES_TRABAJADORES } = require('../utils/roles');
 
 const router = express.Router();
 
-// Autorregistro público (CU19). Siempre crea alumnos.
+// Autorregistro público (CU19). Siempre crea estudiantes.
 router.post('/alta', crearUsuario);
 
 /* Todas las rutas de gestión están abiertas a los trabajadores (RNF12). El servicio

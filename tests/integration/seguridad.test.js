@@ -71,7 +71,7 @@ describe('requerirRol (RF8)', () => {
   });
 
   test('403 para un rol no autorizado', async () => {
-    const res = await request(appConRol('alumno')).get('/admin');
+    const res = await request(appConRol('estudiante')).get('/admin');
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('SIN_PERMISO');
   });

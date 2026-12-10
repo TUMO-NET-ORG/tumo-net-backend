@@ -41,7 +41,7 @@ describe('GET /api/v1/turnos', () => {
     expect(res.body.turnos).toEqual([TURNO]);
   });
 
-  test.each(['alumno', 'tutor', 'administrador'])('con rol %s devuelve los turnos', async (rol) => {
+  test.each(['estudiante', 'tutor', 'administrador'])('con rol %s devuelve los turnos', async (rol) => {
     const res = await request(app).get(URL).set('Authorization', `Bearer ${sesion(rol)}`);
 
     expect(res.status).toBe(200);
@@ -62,7 +62,7 @@ describe('POST /api/v1/turnos', () => {
     expect(turnoRepository.crear).not.toHaveBeenCalled();
   });
 
-  test.each(['alumno', 'tutor'])('con rol %s responde 403', async (rol) => {
+  test.each(['estudiante', 'tutor', 'lider_taller', 'staff'])('con rol %s responde 403', async (rol) => {
     const res = await request(app)
       .post(URL)
       .set('Authorization', `Bearer ${sesion(rol)}`)
@@ -72,7 +72,7 @@ describe('POST /api/v1/turnos', () => {
     expect(turnoRepository.crear).not.toHaveBeenCalled();
   });
 
-  test.each(['superadmin', 'administrador', 'staff'])('con rol %s crea el turno y responde 201', async (rol) => {
+  test.each(['superadmin', 'administrador'])('con rol %s crea el turno y responde 201', async (rol) => {
     const res = await request(app)
       .post(URL)
       .set('Authorization', `Bearer ${sesion(rol, 9)}`)

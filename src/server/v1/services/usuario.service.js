@@ -7,7 +7,13 @@ const grupoRepository = require('../repositories/grupo.repository');
 const turnoRepository = require('../repositories/turno.repository');
 const { ROLES_RESPONSABLE } = require('./grupo.service');
 const { enviarCodigoVerificacion, enviarEnlaceAccion } = require('./mail.service');
-const { ROLES, ROLES_ADMINISTRADORES, rolIgualOInferior } = require('../utils/roles');
+const {
+  ROLES,
+  ROLES_ADMINISTRADORES,
+  ROLES_GESTION_ESTUDIANTES,
+  ROLES_RESPONSABLES_DE_TURNO,
+  rolIgualOInferior,
+} = require('../utils/roles');
 const { vencimientoInvitacion } = require('../utils/invitacion');
 
 const DURACION_CODIGO_MINUTOS = 15;
@@ -54,11 +60,11 @@ function hashearCodigo(codigo) {
 }
 
 async function darDeAltaUsuario({ turnoId, ...datos }) {
-  // El autorregistro crea siempre un alumno, con el turno que eligió.
+  // El autorregistro crea siempre un estudiante, con el turno que eligió.
   const turnos = [turnoId];
-  await validarTurnos('alumno', turnos);
+  await validarTurnos('estudiante', turnos);
 
-  const ids = await usuarioRepository.buscarIdsPorCodigo('alumno', 'pendiente_verificacion');
+  const ids = await usuarioRepository.buscarIdsPorCodigo('estudiante', 'pendiente_verificacion');
 
   if (!ids || ids.id_rol === null || ids.id_estado === null) {
     throw new AppError(
@@ -122,10 +128,20 @@ function errorDuplicado(error) {
 }
 
 /* ---------- Jerarquía de roles (RNF12) ----------
- superadmin > administrador > staff > tutor > alumno.
+ superadmin > administrador > staff = tutor = líder de taller > estudiante.
+ A los estudiantes los crean y gestionan solo superadmin, administrador y tutor;
+ staff y líder de taller solo los ven.
  `actor` es quien hace el cambio (req.usuario) y `objetivo` el usuario afectado. */
 
-// Solo se opera sobre usuarios con un rol igual o inferior al propio.
+function errorSoloGestoresDeEstudiantes() {
+  return new AppError(
+    403,
+    'Solo un superadmin, administrador o tutor puede gestionar estudiantes',
+    'SIN_PERMISO',
+  );
+}
+
+// Solo se opera sobre usuarios con un rol de igual o menor nivel que el propio.
 function verificarPuedeGestionar(actor, objetivo) {
   if (!rolIgualOInferior(objetivo.rol, actor.rol)) {
     throw new AppError(
@@ -134,9 +150,13 @@ function verificarPuedeGestionar(actor, objetivo) {
       'ROL_SUPERIOR',
     );
   }
+  if (objetivo.rol === 'estudiante' && !ROLES_GESTION_ESTUDIANTES.includes(actor.rol)) {
+    throw errorSoloGestoresDeEstudiantes();
+  }
 }
 
-// Solo se asignan roles iguales o inferiores al propio.
+// Solo se asignan roles de igual o menor nivel que el propio. El rol estudiante,
+// solo quien gestiona estudiantes.
 function verificarPuedeAsignarRol(actor, rol) {
   if (!ROLES.includes(rol)) {
     throw new AppError(400, 'El rol indicado no existe', 'ROL_INVALIDO');
@@ -148,13 +168,16 @@ function verificarPuedeAsignarRol(actor, rol) {
       'ROL_SUPERIOR',
     );
   }
+  if (rol === 'estudiante' && !ROLES_GESTION_ESTUDIANTES.includes(actor.rol)) {
+    throw errorSoloGestoresDeEstudiantes();
+  }
 }
 
-// Datos personales, email y contraseña: los de un alumno los cambia cualquier
-// trabajador; los de un trabajador, solo un administrador o superadmin.
+// Datos personales, email y contraseña: los de un estudiante, quien gestiona
+// estudiantes; los de un trabajador, solo un administrador o superadmin.
 function verificarPuedeEditarDatos(actor, objetivo) {
   verificarPuedeGestionar(actor, objetivo);
-  if (objetivo.rol !== 'alumno' && !ROLES_ADMINISTRADORES.includes(actor.rol)) {
+  if (objetivo.rol !== 'estudiante' && !ROLES_ADMINISTRADORES.includes(actor.rol)) {
     throw new AppError(
       403,
       'Solo un administrador puede modificar los datos o la contraseña de otro trabajador',
@@ -178,17 +201,18 @@ async function verificarNoEsUltimoSuperadmin(objetivo) {
 }
 
 /* ---------- Turnos (CU18) ----------
- Alumno: exactamente un turno. Trabajador: cero o más.
- Asignan turnos a trabajadores solo administrador y superadmin; al crear un
- alumno, cualquier trabajador elige su turno. Cambiar los turnos de un usuario
- que ya existe: solo administrador y superadmin. */
+ Estudiante: exactamente un turno. Los trabajadores no tienen turno.
+ El turno de un estudiante lo eligen y lo cambian quienes gestionan estudiantes. */
 
 async function validarTurnos(rol, turnos) {
-  if (rol === 'alumno' && turnos.length === 0) {
-    throw new AppError(400, 'El alumno tiene que tener un turno', 'TURNO_REQUERIDO');
+  if (rol !== 'estudiante' && turnos.length > 0) {
+    throw new AppError(400, 'Los trabajadores no tienen turno', 'TRABAJADOR_SIN_TURNO');
   }
-  if (rol === 'alumno' && turnos.length > 1) {
-    throw new AppError(400, 'Un alumno puede tener un solo turno', 'UN_SOLO_TURNO');
+  if (rol === 'estudiante' && turnos.length === 0) {
+    throw new AppError(400, 'El estudiante tiene que tener un turno', 'TURNO_REQUERIDO');
+  }
+  if (rol === 'estudiante' && turnos.length > 1) {
+    throw new AppError(400, 'Un estudiante puede tener un solo turno', 'UN_SOLO_TURNO');
   }
 
   const existentes = await turnoRepository.buscarIdsExistentes(turnos);
@@ -202,31 +226,16 @@ async function validarTurnos(rol, turnos) {
   }
 }
 
-/* Al sacarle un turno, el usuario sale del grupo de ese turno. Si es el único
- responsable de ese grupo, el grupo quedaría sin responsable: no se permite. */
-async function verificarNoDejaGruposDeTurnoSinResponsable(usuarioId, turnosNuevos) {
-  const actuales = await turnoRepository.listarDeUsuario(usuarioId);
-  const quitados = actuales.map((turno) => turno.id).filter((turnoId) => !turnosNuevos.includes(turnoId));
-  if (quitados.length === 0) return;
-
-  const grupos = await grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable(usuarioId, quitados);
+/* Un tutor o líder de taller que deja de serlo sale de todos los grupos de turno.
+ Si es el único responsable de alguno, ese grupo quedaría sin responsable. */
+async function verificarNoDejaGruposDeTurnoSinResponsable(usuarioId) {
+  const grupos = await grupoRepository.buscarGruposDeTurnoDondeEsUnicoResponsable(usuarioId);
   if (grupos.length > 0) {
     throw new AppError(
       409,
-      `No se le puede sacar el turno: es el único responsable de ${listarNombres(grupos)}. Asigná otro responsable primero.`,
+      `No se puede cambiar el rol: es el único responsable de ${listarNombres(grupos)}. Asigná otro responsable primero.`,
       'UNICO_RESPONSABLE_DE_GRUPOS',
       { grupos },
-    );
-  }
-}
-
-function verificarPuedeAsignarTurnosAlCrear(actor, rol, turnos) {
-  if (turnos.length === 0 || rol === 'alumno') return;
-  if (!ROLES_ADMINISTRADORES.includes(actor.rol)) {
-    throw new AppError(
-      403,
-      'Solo un administrador puede asignar turnos a un trabajador',
-      'SIN_PERMISO',
     );
   }
 }
@@ -245,7 +254,6 @@ async function buscarUsuarioOFallar(id) {
 async function crearUsuarioPorAdmin(datos, actor) {
   const turnos = datos.turnos ?? [];
   verificarPuedeAsignarRol(actor, datos.rol);
-  verificarPuedeAsignarTurnosAlCrear(actor, datos.rol, turnos);
   await validarTurnos(datos.rol, turnos);
 
   const ids = await usuarioRepository.buscarIdsPorCodigo(
@@ -276,6 +284,7 @@ async function crearUsuarioPorAdmin(datos, actor) {
     const usuario = await usuarioRepository.crearPendientePorAdmin({
       ...datos,
       turnos,
+      responsableDeTurnos: ROLES_RESPONSABLES_DE_TURNO.includes(datos.rol),
       passwordHash,
       idRol: ids.id_rol,
       idEstado: ids.id_estado,
@@ -344,29 +353,6 @@ async function editarUsuarioPorAdmin(id, cambios, actor) {
     verificarPuedeEditarDatos(actor, usuario);
   }
 
-  // Turnos: solo administrador o superadmin los cambian.
-  if (turnos !== undefined) {
-    if (!ROLES_ADMINISTRADORES.includes(actor.rol)) {
-      throw new AppError(
-        403,
-        'Solo un administrador puede cambiar los turnos de un usuario',
-        'SIN_PERMISO',
-      );
-    }
-    await validarTurnos(rolFinal, turnos);
-    await verificarNoDejaGruposDeTurnoSinResponsable(id, turnos);
-  } else if (cambiaRol && rolFinal === 'alumno') {
-    // Pasa a alumno sin indicar turnos: tiene que quedar con exactamente uno.
-    const actuales = await turnoRepository.listarDeUsuario(id);
-    if (actuales.length !== 1) {
-      throw new AppError(
-        400,
-        'Un alumno tiene que tener exactamente un turno: indicá cuál le queda',
-        actuales.length === 0 ? 'TURNO_REQUERIDO' : 'UN_SOLO_TURNO',
-      );
-    }
-  }
-
   if (cambiaRol) {
     if (id === actor.id) {
       throw new AppError(
@@ -379,6 +365,32 @@ async function editarUsuarioPorAdmin(id, cambios, actor) {
     await verificarNoEsUltimoSuperadmin(usuario);
   }
 
+  // Turnos (CU18): solo los estudiantes tienen, exactamente uno. Al pasar a
+  // estudiante hay que indicar su turno; al pasar a trabajador lo pierde.
+  let turnosFinales = turnos;
+  if (cambiaRol && usuario.rol === 'estudiante' && rolFinal !== 'estudiante') {
+    turnosFinales = turnos ?? [];
+  }
+  if (cambiaRol && rolFinal === 'estudiante' && turnos === undefined) {
+    throw new AppError(400, 'Indicá el turno del estudiante', 'TURNO_REQUERIDO');
+  }
+  if (turnosFinales !== undefined) {
+    await validarTurnos(rolFinal, turnosFinales);
+  }
+
+  // Grupos de turno: tutores y líderes de taller son responsables de todos.
+  const eraResponsableDeTurnos = ROLES_RESPONSABLES_DE_TURNO.includes(usuario.rol);
+  const esResponsableDeTurnos = ROLES_RESPONSABLES_DE_TURNO.includes(rolFinal);
+  let gruposDeTurno;
+  if (cambiaRol && esResponsableDeTurnos && !eraResponsableDeTurnos) {
+    gruposDeTurno = 'agregar';
+  } else if (cambiaRol && ((eraResponsableDeTurnos && !esResponsableDeTurnos) || rolFinal === 'estudiante')) {
+    // Deja de ser responsable automático (o pasa a estudiante, que no puede ser
+    // responsable): sale de todos los grupos de turno.
+    await verificarNoDejaGruposDeTurnoSinResponsable(id);
+    gruposDeTurno = 'quitar';
+  }
+
   if (rol !== undefined) {
     const ids = await usuarioRepository.buscarIdsPorCodigo(rol, 'activo');
 
@@ -388,10 +400,10 @@ async function editarUsuarioPorAdmin(id, cambios, actor) {
 
     datos.idRol = ids.id_rol;
 
-    // Un rol que no puede ser responsable (alumno) no se le puede dar a quien
-    // es responsable de algún grupo: el grupo quedaría con un responsable inválido.
+    // Un estudiante no puede ser responsable: no se le puede dar ese rol a quien
+    // es responsable de algún grupo personalizado (los de turno se resuelven arriba).
     if (!ROLES_RESPONSABLE.includes(rol)) {
-      const grupos = await grupoRepository.buscarGruposDondeEsResponsable(id);
+      const grupos = await grupoRepository.buscarGruposDondeEsResponsable(id, { soloPersonalizados: true });
       if (grupos.length > 0) {
         throw new AppError(
           409,
@@ -404,7 +416,7 @@ async function editarUsuarioPorAdmin(id, cambios, actor) {
   }
 
   try {
-    const actualizado = await usuarioRepository.actualizar(id, datos, turnos);
+    const actualizado = await usuarioRepository.actualizar(id, datos, turnosFinales, gruposDeTurno);
     return { ...actualizado, turnos: await turnoRepository.listarDeUsuario(id) };
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') {
@@ -453,7 +465,12 @@ async function cambiarEstadoPorAdmin(id, estado, actor) {
   }
 
   if (estado !== 'dado_de_baja') {
-    return usuarioRepository.actualizarEstado(id, idEstado);
+    const actualizado = await usuarioRepository.actualizarEstado(id, idEstado);
+    // Al darse de baja salió de todos sus grupos: al reactivarlo vuelve a los de turno.
+    if (estado === 'activo' && usuario.estado === 'dado_de_baja') {
+      await reincorporarAGruposDeTurno(usuario);
+    }
+    return actualizado;
   }
 
   // Un usuario dado de baja deja de estar en todos sus grupos, pero ningún
@@ -470,6 +487,15 @@ async function cambiarEstadoPorAdmin(id, estado, actor) {
   }
 
   return resultado.usuario;
+}
+
+async function reincorporarAGruposDeTurno(usuario) {
+  if (ROLES_RESPONSABLES_DE_TURNO.includes(usuario.rol)) {
+    await grupoRepository.agregarComoResponsableDeTurnos(null, usuario.id);
+  } else if (usuario.rol === 'estudiante') {
+    const turnos = await turnoRepository.listarDeUsuario(usuario.id);
+    await grupoRepository.agregarAGruposDeTurnos(null, usuario.id, turnos.map((t) => t.id));
+  }
 }
 
 function listarNombres(grupos) {

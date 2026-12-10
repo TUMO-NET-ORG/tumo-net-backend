@@ -564,7 +564,8 @@
 						},
 						"auth": {
 							"type": "noauth"
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -608,7 +609,8 @@
 						},
 						"auth": {
 							"type": "noauth"
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -786,7 +788,8 @@
 						},
 						"auth": {
 							"type": "noauth"
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -836,7 +839,7 @@
 						"auth": {
 							"type": "noauth"
 						},
-						"description": "Autorregistro de un alumno (queda pendiente de verificación). Usa un email y una cédula nuevos en cada ejecución."
+						"description": "Autorregistro de un estudiante (queda pendiente de verificación). Usa un email y una cédula nuevos en cada ejecución."
 					},
 					"response": [],
 					"event": [
@@ -845,7 +848,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"// CU18: el estudiante necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
 									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
 									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
 									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
@@ -915,7 +918,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"// CU18: el estudiante necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
 									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
 									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
 									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
@@ -973,7 +976,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"// CU18: el estudiante necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
 									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
 									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
 									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
@@ -1022,7 +1025,7 @@
 						"auth": {
 							"type": "noauth"
 						},
-						"description": "CU18: el alumno tiene que elegir un turno al registrarse."
+						"description": "CU18: el estudiante tiene que elegir un turno al registrarse."
 					},
 					"response": [],
 					"event": [
@@ -1435,7 +1438,7 @@
 								}
 							]
 						},
-						"description": "El rol es un dato que el alumno no puede editar desde su perfil; solo el administrador. Ejecutar después de \"alta por administrador (201)\", que guarda alta_admin_id."
+						"description": "El rol es un dato que el estudiante no puede editar desde su perfil; solo el administrador. Ejecutar después de \"alta por administrador (201)\", que guarda alta_admin_id."
 					},
 					"response": [],
 					"event": [
@@ -3750,7 +3753,7 @@
 					]
 				},
 				{
-					"name": "preparar - integrante alumno (202)",
+					"name": "preparar - integrante estudiante (202)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -3767,7 +3770,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"rol\": \"alumno\",\n  \"turnos\": [{{turno_id}}]\n}",
+							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"rol\": \"estudiante\",\n  \"turnos\": [{{turno_id}}]\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -3784,7 +3787,7 @@
 								}
 							]
 						},
-						"description": "Crea un alumno para usar como integrante de los grupos."
+						"description": "Crea un estudiante para usar como integrante de los grupos."
 					},
 					"response": [],
 					"event": [
@@ -3793,7 +3796,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"// CU18: el estudiante necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
 									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
 									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
 									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
@@ -3805,7 +3808,7 @@
 									"  const suma = pesos.reduce((total, peso, i) => total + Number(base[i]) * peso, 0);",
 									"  return base + ((10 - (suma % 10)) % 10);",
 									"}",
-									"pm.collectionVariables.set('grupo_aux_email', `alumno.grupo.${Date.now()}@tumo.world`);",
+									"pm.collectionVariables.set('grupo_aux_email', `estudiante.grupo.${Date.now()}@tumo.world`);",
 									"pm.collectionVariables.set('grupo_aux_documento', cedulaAleatoria());"
 								]
 							}
@@ -3840,7 +3843,7 @@
 						},
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"rol\": \"alumno\",\n  \"turnos\": [{{turno_id}}]\n}",
+							"raw": "{\n  \"nombre\": \"Prueba\",\n  \"apellido\": \"Grupos\",\n  \"documento\": \"{{grupo_aux_documento}}\",\n  \"email\": \"{{grupo_aux_email}}\",\n  \"rol\": \"estudiante\",\n  \"turnos\": [{{turno_id}}]\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -3857,7 +3860,7 @@
 								}
 							]
 						},
-						"description": "Crea un alumno que el request siguiente da de baja."
+						"description": "Crea un estudiante que el request siguiente da de baja."
 					},
 					"response": [],
 					"event": [
@@ -3866,7 +3869,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"// CU18: el alumno necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
+									"// CU18: el estudiante necesita un turno. Se usa el primero de GET /turnos (tiene que existir al menos uno).",
 									"pm.sendRequest(`${pm.collectionVariables.get('server')}/api/v1/turnos`, (error, respuesta) => {",
 									"  const turnos = !error && respuesta.code === 200 ? respuesta.json().turnos : [];",
 									"  if (turnos.length > 0) pm.collectionVariables.set('turno_id', turnos[0].id);",
@@ -3878,7 +3881,7 @@
 									"  const suma = pesos.reduce((total, peso, i) => total + Number(base[i]) * peso, 0);",
 									"  return base + ((10 - (suma % 10)) % 10);",
 									"}",
-									"pm.collectionVariables.set('grupo_aux_email', `alumno.grupo.${Date.now()}@tumo.world`);",
+									"pm.collectionVariables.set('grupo_aux_email', `estudiante.grupo.${Date.now()}@tumo.world`);",
 									"pm.collectionVariables.set('grupo_aux_documento', cedulaAleatoria());"
 								]
 							}
@@ -4329,7 +4332,7 @@
 					]
 				},
 				{
-					"name": "crear grupo - alumno como responsable (400)",
+					"name": "crear grupo - estudiante como responsable (400)",
 					"request": {
 						"method": "POST",
 						"header": [],
@@ -4592,7 +4595,7 @@
 								}
 							]
 						},
-						"description": "Usa el token del login de auth (alumno), que no puede crear grupos. Ejecutar antes \"auth / login\"."
+						"description": "Usa el token del login de auth (estudiante), que no puede crear grupos. Ejecutar antes \"auth / login\"."
 					},
 					"response": [],
 					"event": [
@@ -4997,7 +5000,7 @@
 								}
 							]
 						},
-						"description": "Usa el token del login de auth (alumno que no está en el grupo). Ejecutar antes \"auth / login\". Ejecutar después de \"crear grupo (201)\"."
+						"description": "Usa el token del login de auth (estudiante que no está en el grupo). Ejecutar antes \"auth / login\". Ejecutar después de \"crear grupo (201)\"."
 					},
 					"response": [],
 					"event": [
@@ -5510,7 +5513,7 @@
 								}
 							]
 						},
-						"description": "Un alumno no puede editar grupos. Usa el token de \"auth / login\"."
+						"description": "Un estudiante no puede editar grupos. Usa el token de \"auth / login\"."
 					},
 					"response": [],
 					"event": [
@@ -5599,7 +5602,7 @@
 								}
 							]
 						},
-						"description": "Un alumno no puede borrar grupos. Usa el token de \"auth / login\"."
+						"description": "Un estudiante no puede borrar grupos. Usa el token de \"auth / login\"."
 					},
 					"response": [],
 					"event": [
@@ -5876,7 +5879,7 @@
 								}
 							]
 						},
-						"description": "Alta de un turno (superadmin, administrador o staff). El pre-request genera una referencia única para poder ejecutarlo varias veces. Ejecutar después de \"auth / login administrador\"."
+						"description": "Alta de un turno (superadmin o administrador). El pre-request genera una referencia única para poder ejecutarlo varias veces. Ejecutar después de \"auth / login administrador\"."
 					},
 					"response": [],
 					"event": [
@@ -6047,7 +6050,7 @@
 								}
 							]
 						},
-						"description": "Solo superadmin, administrador o staff dan de alta turnos. Usa el token de \"auth / login\" (alumno)."
+						"description": "Solo superadmin y administrador dan de alta turnos. Usa el token de \"auth / login\" (estudiante)."
 					},
 					"response": [],
 					"event": [
@@ -6142,9 +6145,9 @@
 								"exec": [
 									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
 									"const turnos = pm.response.json().turnos;",
-									"pm.test('devuelve la lista de turnos con la cantidad de alumnos', function () {",
+									"pm.test('devuelve la lista de turnos con la cantidad de estudiantes', function () {",
 									"  pm.expect(turnos).to.be.an('array');",
-									"  turnos.forEach((turno) => pm.expect(turno.cantidadAlumnos).to.be.a('number'));",
+									"  turnos.forEach((turno) => pm.expect(turno.cantidadEstudiantes).to.be.a('number'));",
 									"});"
 								]
 							}
@@ -6385,7 +6388,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6435,7 +6439,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6495,7 +6500,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6538,7 +6544,8 @@
 						},
 						"auth": {
 							"type": "noauth"
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6629,7 +6636,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6680,7 +6688,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6724,7 +6733,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6765,7 +6775,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6814,7 +6825,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6874,7 +6886,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6927,7 +6940,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -6978,7 +6992,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -7029,7 +7044,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -7080,7 +7096,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -7130,7 +7147,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -7192,7 +7210,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -7414,7 +7433,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -7455,7 +7475,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -7496,7 +7517,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
@@ -7580,7 +7602,8 @@
 									"type": "string"
 								}
 							]
-						}
+						},
+						"description": ""
 					},
 					"response": [],
 					"event": [
