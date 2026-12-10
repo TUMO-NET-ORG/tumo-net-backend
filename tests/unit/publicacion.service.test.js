@@ -130,7 +130,7 @@ describe('gestión de publicaciones', () => {
     await expect(
       listarPublicaciones(
         { pagina: 1, limite: 20, estado: 'dadas_de_baja' },
-        { rol: 'alumno' },
+        { rol: 'estudiante' },
       ),
     ).rejects.toMatchObject({
       statusCode: 403,

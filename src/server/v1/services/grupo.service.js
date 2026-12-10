@@ -2,7 +2,11 @@
 const grupoRepository = require('../repositories/grupo.repository');
 const AppError = require('../errors/AppError');
 
-const { ROLES_TRABAJADORES, ROLES_ADMINISTRADORES } = require('../utils/roles');
+const {
+  ROLES_TRABAJADORES,
+  ROLES_ADMINISTRADORES,
+  ROLES_RESPONSABLES_DE_TURNO,
+} = require('../utils/roles');
 
 // Roles que pueden ser responsables de un grupo: todos los trabajadores
 const ROLES_RESPONSABLE = ROLES_TRABAJADORES;
@@ -57,7 +61,7 @@ async function validarMiembros(responsables, integrantes, { quitarDadosDeBaja = 
     }
   }
 
-  // Regla 3: los responsables tienen que ser trabajadores (cualquier rol menos alumno)
+  // Regla 3: los responsables tienen que ser trabajadores (cualquier rol menos estudiante)
   const sinRolValido = responsables.filter(
     (id) => !ROLES_RESPONSABLE.includes(porId.get(id).rol)
   );
@@ -112,7 +116,8 @@ async function verificarPuedeGestionar(grupoId, usuarioActual) {
  un administrador o superadmin ve cualquier grupo; el resto, solo los grupos donde está.
  */
 async function verificarPuedeVer(grupoId, usuarioActual) {
-  if (ROLES_ADMINISTRADORES.includes(usuarioActual.rol)) return;
+  // Los trabajadores ven todos los grupos; los estudiantes, solo los suyos.
+  if (ROLES_TRABAJADORES.includes(usuarioActual.rol)) return;
   const esIntegrante = await grupoRepository.esIntegrante(grupoId, usuarioActual.id);
   if (!esIntegrante) {
     throw new AppError(403, 'No formás parte de este grupo', 'SIN_PERMISO_GRUPO');
@@ -124,7 +129,8 @@ async function verificarPuedeVer(grupoId, usuarioActual) {
 //Un administrador o superadmin ve todos los grupos; el resto, solo los grupos donde está.
  
 async function listarGrupos({ pagina, limite, buscar, tipo }, usuarioActual) {
-  const soloDelUsuario = ROLES_ADMINISTRADORES.includes(usuarioActual.rol) ? null : usuarioActual.id;
+  // Los trabajadores ven todos los grupos; los estudiantes, solo los suyos.
+  const soloDelUsuario = ROLES_TRABAJADORES.includes(usuarioActual.rol) ? null : usuarioActual.id;
 
   const { grupos, total } = await grupoRepository.listar({
     soloDelUsuario,
@@ -134,8 +140,9 @@ async function listarGrupos({ pagina, limite, buscar, tipo }, usuarioActual) {
     offset: (pagina - 1) * limite, // página 1 -> salta 0, página 2 -> salta 20, etc.
   });
 
-  // Para que la pantalla muestre Editar/Eliminar solo donde se puede (misma regla
-  // que verificarPuedeGestionar): admin y superadmin en todos; el resto, donde es responsable.
+  // Para que la pantalla muestre Editar/Eliminar solo donde se puede: admin y
+  // superadmin en todos; el resto, en los personalizados donde es responsable
+  // (los de turno solo los edita un admin).
   const esAdministrador = ROLES_ADMINISTRADORES.includes(usuarioActual.rol);
   const propios = esAdministrador
     ? null
@@ -144,7 +151,7 @@ async function listarGrupos({ pagina, limite, buscar, tipo }, usuarioActual) {
   return {
     grupos: grupos.map((grupo) => ({
       ...grupo,
-      puedeGestionar: esAdministrador || propios.has(grupo.id),
+      puedeGestionar: esAdministrador || (grupo.tipo !== 'turno' && propios.has(grupo.id)),
     })),
     paginacion: {
       pagina,
@@ -187,7 +194,12 @@ async function listarPersonasDelGrupo(grupoId, { pagina, limite, buscar }, usuar
   });
 
   const puedeGestionar = ROLES_ADMINISTRADORES.includes(usuarioActual.rol)
-    || await grupoRepository.esResponsable(grupoId, usuarioActual.id);
+    || (grupo.tipo !== 'turno' && await grupoRepository.esResponsable(grupoId, usuarioActual.id));
+
+  // Un estudiante ve a sus compañeros, pero no sus emails.
+  const visibles = ROLES_TRABAJADORES.includes(usuarioActual.rol)
+    ? personas
+    : personas.map(({ email, ...persona }) => persona);
 
   // Datos básicos del grupo para el encabezado de la pantalla (sin sus personas).
   return {
@@ -198,7 +210,7 @@ async function listarPersonasDelGrupo(grupoId, { pagina, limite, buscar }, usuar
       tipo: grupo.tipo,
       puedeGestionar,
     },
-    personas,
+    personas: visibles,
     paginacion: { pagina, limite, total, totalPaginas: Math.ceil(total / limite) },
   };
 }
@@ -309,9 +321,9 @@ async function borrarGrupo(grupoId, usuarioActual) {
 
 // RESPONSABLES DE UN GRUPO DE TURNO (CU18)
 
-/* En un grupo de turno solo se cambian los responsables. Pueden serlo los
- trabajadores que están en el turno, y se puede mantener a quien ya era
- responsable (por ejemplo, quien creó el turno aunque no esté en él). */
+/* En un grupo de turno solo se cambian los responsables, y solo un administrador.
+ Los tutores y líderes de taller son responsables automáticos; el administrador
+ puede sumar otros trabajadores como responsables extra. */
 async function editarResponsablesDeTurno(grupoId, responsables, usuarioActual) {
   const grupo = await obtenerGrupoOFallar(grupoId);
   if (grupo.tipo !== 'turno') {
@@ -321,34 +333,38 @@ async function editarResponsablesDeTurno(grupoId, responsables, usuarioActual) {
       'NO_ES_GRUPO_DE_TURNO',
     );
   }
-  await verificarPuedeGestionar(grupoId, usuarioActual);
+  if (!ROLES_ADMINISTRADORES.includes(usuarioActual.rol)) {
+    throw new AppError(
+      403,
+      'Solo un administrador puede cambiar los responsables de un grupo de turno',
+      'SIN_PERMISO_GRUPO',
+    );
+  }
 
-  // Las personas del grupo son los usuarios del turno más los responsables actuales.
-  const personas = await grupoRepository.buscarIntegrantes(grupoId);
-  const porId = new Map(personas.map((p) => [p.id, p]));
+  // Tutores y líderes de taller son responsables automáticos (no se tocan acá).
+  // El resto de la lista son los extras: tienen que ser trabajadores activos.
+  const usuarios = await grupoRepository.buscarUsuariosConRol(responsables);
+  const porId = new Map(usuarios.map((u) => [u.id, u]));
   const noPermitidos = responsables.filter((id) => {
-    const persona = porId.get(id);
-    if (!persona) return true;
-    return !persona.es_responsable && !ROLES_RESPONSABLE.includes(persona.rol);
+    const usuario = porId.get(id);
+    return !usuario || !ROLES_RESPONSABLE.includes(usuario.rol) || usuario.estado === 'dado_de_baja';
   });
   if (noPermitidos.length > 0) {
     throw new AppError(
       400,
-      `Solo pueden ser responsables los trabajadores que están en el turno: ${noPermitidos.join(', ')}`,
-      'RESPONSABLE_FUERA_DEL_TURNO',
+      `Solo pueden ser responsables los trabajadores activos: ${noPermitidos.join(', ')}`,
+      'RESPONSABLE_INVALIDO',
     );
   }
-
-  const actualizado = await grupoRepository.actualizarResponsablesDeTurno(
-    grupoId,
-    grupo.turnoId,
-    responsables,
+  const extras = responsables.filter(
+    (id) => !ROLES_RESPONSABLES_DE_TURNO.includes(porId.get(id).rol),
   );
+
+  const actualizado = await grupoRepository.actualizarResponsablesDeTurno(grupoId, extras);
   if (!actualizado) {
     throw new AppError(404, 'El grupo no existe', 'GRUPO_NO_ENCONTRADO');
   }
 
-  // Sin volver a chequear permisos: quien editó pudo sacarse a sí mismo del grupo.
   return armarDetalle(grupo);
 }
 

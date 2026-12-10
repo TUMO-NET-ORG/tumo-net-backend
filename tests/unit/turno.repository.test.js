@@ -70,14 +70,14 @@ describe('turnoRepository.crear (con su grupo de turno)', () => {
 });
 
 describe('turnoRepository.listar', () => {
-  test('incluye la cantidad de alumnos de cada turno (sin dados de baja)', async () => {
-    pool.execute.mockResolvedValue([[{ id: 1, referencia: 'G1', nombre: 'Martes', cantidadAlumnos: '12' }]]);
+  test('incluye la cantidad de estudiantes de cada turno (sin dados de baja)', async () => {
+    pool.execute.mockResolvedValue([[{ id: 1, referencia: 'G1', nombre: 'Martes', cantidadEstudiantes: '12' }]]);
 
     const turnos = await turnoRepository.listar();
 
     const [sql] = pool.execute.mock.calls[0];
-    expect(sql).toContain("r.codigo = 'alumno'");
+    expect(sql).toContain("r.codigo = 'estudiante'");
     expect(sql).toContain("e.codigo <> 'dado_de_baja'");
-    expect(turnos).toEqual([{ id: 1, referencia: 'G1', nombre: 'Martes', cantidadAlumnos: 12 }]);
+    expect(turnos).toEqual([{ id: 1, referencia: 'G1', nombre: 'Martes', cantidadEstudiantes: 12 }]);
   });
 });

@@ -14,8 +14,8 @@ const URL = '/api/v1/grupos';
 
 const USUARIOS = [
   { id: 2, rol: 'tutor', estado: 'activo' },
-  { id: 3, rol: 'alumno', estado: 'activo' },
-  { id: 4, rol: 'alumno', estado: 'dado_de_baja' },
+  { id: 3, rol: 'estudiante', estado: 'activo' },
+  { id: 4, rol: 'estudiante', estado: 'dado_de_baja' },
 ];
 
 function sesion(rol, id = 1) {
@@ -63,8 +63,8 @@ describe('POST /api/v1/grupos', () => {
     expect(grupoRepository.crear).not.toHaveBeenCalled();
   });
 
-  test('con rol alumno responde 403', async () => {
-    const res = await crearGrupoComo('alumno');
+  test('con rol estudiante responde 403', async () => {
+    const res = await crearGrupoComo('estudiante');
 
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('SIN_PERMISO');
@@ -153,7 +153,7 @@ describe('POST /api/v1/grupos', () => {
     expect(res.body.error).toBe('USUARIOS_INEXISTENTES');
   });
 
-  test('con un alumno como responsable responde 400', async () => {
+  test('con un estudiante como responsable responde 400', async () => {
     const res = await crearGrupoComo('administrador', cuerpo({ responsables: [3], integrantes: [] }));
 
     expect(res.status).toBe(400);
@@ -216,8 +216,8 @@ describe('GET /api/v1/grupos', () => {
     });
   });
 
-  test('un alumno puede listar, pero solo ve sus grupos', async () => {
-    const res = await request(app).get(URL).set(como('alumno', 3));
+  test('un estudiante puede listar, pero solo ve sus grupos', async () => {
+    const res = await request(app).get(URL).set(como('estudiante', 3));
 
     expect(res.status).toBe(200);
     expect(grupoRepository.listar).toHaveBeenCalledWith(
@@ -257,7 +257,7 @@ describe('GET /api/v1/grupos/:id', () => {
     grupoRepository.esIntegrante.mockResolvedValue(true);
     grupoRepository.buscarIntegrantes.mockResolvedValue([
       { id: 2, nombre: 'Ana', apellido: 'Tutor', rol: 'tutor', es_responsable: 1 },
-      { id: 3, nombre: 'Beto', apellido: 'Alumno', rol: 'alumno', es_responsable: 0 },
+      { id: 3, nombre: 'Beto', apellido: 'Estudiante', rol: 'estudiante', es_responsable: 0 },
     ]);
   });
 
@@ -268,13 +268,13 @@ describe('GET /api/v1/grupos/:id', () => {
   });
 
   test('un integrante ve el detalle con responsables e integrantes', async () => {
-    const res = await request(app).get(`${URL}/10`).set(como('alumno', 3));
+    const res = await request(app).get(`${URL}/10`).set(como('estudiante', 3));
 
     expect(res.status).toBe(200);
     expect(res.body.grupo).toEqual({
       ...GRUPO,
       responsables: [{ id: 2, nombre: 'Ana', apellido: 'Tutor', rol: 'tutor' }],
-      integrantes: [{ id: 3, nombre: 'Beto', apellido: 'Alumno', rol: 'alumno' }],
+      integrantes: [{ id: 3, nombre: 'Beto', apellido: 'Estudiante', rol: 'estudiante' }],
     });
     expect(grupoRepository.esIntegrante).toHaveBeenCalledWith(10, 3);
   });
@@ -282,7 +282,7 @@ describe('GET /api/v1/grupos/:id', () => {
   test('alguien que no está en el grupo recibe 403', async () => {
     grupoRepository.esIntegrante.mockResolvedValue(false);
 
-    const res = await request(app).get(`${URL}/10`).set(como('alumno', 7));
+    const res = await request(app).get(`${URL}/10`).set(como('estudiante', 7));
 
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('SIN_PERMISO_GRUPO');
@@ -327,8 +327,8 @@ describe('PUT /api/v1/grupos/:id', () => {
     expect(grupoRepository.actualizar).not.toHaveBeenCalled();
   });
 
-  test('un alumno responde 403', async () => {
-    const res = await editarComo('alumno', 3);
+  test('un estudiante responde 403', async () => {
+    const res = await editarComo('estudiante', 3);
 
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('SIN_PERMISO');
@@ -418,8 +418,8 @@ describe('DELETE /api/v1/grupos/:id', () => {
     expect(grupoRepository.darDeBaja).not.toHaveBeenCalled();
   });
 
-  test('un alumno responde 403', async () => {
-    const res = await request(app).delete(`${URL}/10`).set(como('alumno', 3));
+  test('un estudiante responde 403', async () => {
+    const res = await request(app).delete(`${URL}/10`).set(como('estudiante', 3));
 
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('SIN_PERMISO');
@@ -463,17 +463,32 @@ describe('grupos de turno (CU18)', () => {
       { id: 6, nombre: 'Sol', apellido: 'Staff', rol: 'staff', es_responsable: 0 },
     ]);
     grupoRepository.actualizarResponsablesDeTurno.mockResolvedValue(true);
+    grupoRepository.buscarUsuariosConRol.mockResolvedValue([
+      { id: 2, rol: 'tutor', estado: 'activo' },
+      { id: 6, rol: 'staff', estado: 'activo' },
+    ]);
   });
 
-  test('PUT /:id/responsables cambia los responsables y devuelve el grupo', async () => {
+  test('PUT /:id/responsables: un admin suma responsables extra y devuelve el grupo', async () => {
     const res = await request(app)
       .put(`${URL}/20/responsables`)
       .set('Authorization', `Bearer ${sesion('administrador')}`)
-      .send({ responsables: [1, 6] });
+      .send({ responsables: [2, 6] });
 
     expect(res.status).toBe(200);
     expect(res.body.grupo.tipo).toBe('turno');
-    expect(grupoRepository.actualizarResponsablesDeTurno).toHaveBeenCalledWith(20, 7, [1, 6]);
+    // El tutor es automático: solo se guarda el staff como extra.
+    expect(grupoRepository.actualizarResponsablesDeTurno).toHaveBeenCalledWith(20, [6]);
+  });
+
+  test('PUT /:id/responsables: un tutor no puede cambiarlos (403)', async () => {
+    const res = await request(app)
+      .put(`${URL}/20/responsables`)
+      .set('Authorization', `Bearer ${sesion('tutor')}`)
+      .send({ responsables: [2, 6] });
+
+    expect(res.status).toBe(403);
+    expect(grupoRepository.actualizarResponsablesDeTurno).not.toHaveBeenCalled();
   });
 
   test('PUT /:id/responsables sin responsables responde 400', async () => {
@@ -560,5 +575,44 @@ describe('GET /api/v1/grupos/:id/personas (detalle paginado)', () => {
     const res = await request(app).get(`${URL}/10/personas`);
 
     expect(res.status).toBe(401);
+  });
+});
+
+describe('estudiantes en grupos', () => {
+  beforeEach(() => {
+    grupoRepository.listar.mockResolvedValue({ grupos: [{ id: 10, nombre: 'Robótica', tipo: 'personalizado' }], total: 1 });
+    grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue([]);
+  });
+
+  test('un estudiante lista solo sus grupos y no puede gestionarlos', async () => {
+    const res = await request(app).get(URL).set('Authorization', `Bearer ${sesion('estudiante', 3)}`);
+
+    expect(res.status).toBe(200);
+    expect(grupoRepository.listar).toHaveBeenCalledWith(expect.objectContaining({ soloDelUsuario: 3 }));
+    expect(res.body.grupos[0].puedeGestionar).toBe(false);
+  });
+
+  test('un estudiante ve el detalle de su grupo', async () => {
+    grupoRepository.buscarPorId.mockResolvedValue({ id: 10, nombre: 'Robótica', tipo: 'personalizado' });
+    grupoRepository.esIntegrante.mockResolvedValue(true);
+    grupoRepository.esResponsable.mockResolvedValue(false);
+    grupoRepository.listarPersonas.mockResolvedValue({
+      personas: [{ id: 2, nombre: 'Ana', email: 'ana@tumo.world', rol: 'tutor', esResponsable: true }],
+      total: 1,
+    });
+
+    const res = await request(app).get(`${URL}/10/personas`).set('Authorization', `Bearer ${sesion('estudiante', 3)}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.personas[0]).not.toHaveProperty('email');
+  });
+
+  test('un estudiante no ve el detalle de un grupo donde no está (403)', async () => {
+    grupoRepository.buscarPorId.mockResolvedValue({ id: 11, nombre: 'Otro', tipo: 'personalizado' });
+    grupoRepository.esIntegrante.mockResolvedValue(false);
+
+    const res = await request(app).get(`${URL}/11/personas`).set('Authorization', `Bearer ${sesion('estudiante', 3)}`);
+
+    expect(res.status).toBe(403);
   });
 });

@@ -26,7 +26,7 @@ function usuarioBase(cambios = {}) {
     passwordVersion: 0,
     intentosFallidos: 0,
     bloqueadoHasta: null,
-    rol: 'alumno',
+    rol: 'estudiante',
     estado: 'activo',
     ...cambios,
   };
@@ -42,7 +42,7 @@ describe('iniciarSesion (CU05 flujo principal y 4.a)', () => {
     const resultado = await authService.iniciarSesion('ana@tumo.world', PASSWORD);
 
     const payload = jwt.verify(resultado.token, process.env.JWT_SECRET);
-    expect(payload).toMatchObject({ sub: '7', rol: 'alumno', passwordVersion: 0 });
+    expect(payload).toMatchObject({ sub: '7', rol: 'estudiante', passwordVersion: 0 });
     expect(resultado.usuario).not.toHaveProperty('passwordHash');
     expect(authRepository.reiniciarIntentos).toHaveBeenCalledWith(7);
   });

@@ -28,11 +28,12 @@ create table estado_usuario (
 ) engine=innodb default charset=utf8mb4 collate=utf8mb4_unicode_ci;
 
 insert into roles (codigo, nombre) values
-('superadmin', 'Superadmin'),
-('administrador', 'Administrador'),
-  ('alumno', 'Alumno'),
+  ('superadmin', 'Superadmin'),
+  ('administrador', 'Administrador'),
+  ('estudiante', 'Estudiante'),
   ('staff', 'Staff'),
-  ('tutor', 'Tutor o líder de taller');
+  ('tutor', 'Tutor'),
+  ('lider_taller', 'Líder de taller');
 
 insert into estado_usuario (codigo, nombre) values
   ('activo', 'Activo'),
@@ -146,7 +147,7 @@ create table turnos (
   constraint fk_turno_creado_por foreign key (creado_por) references usuarios (id)
 ) engine=innodb default charset=utf8mb4 collate=utf8mb4_unicode_ci;
 
--- CU18: turnos de cada usuario (alumno: exactamente uno; trabajador: cero o más).
+-- CU18: turnos de cada usuario (solo estudiantes, exactamente uno; los trabajadores no tienen turno).
 create table usuario_turnos (
   usuario_id int unsigned not null,
   turno_id int unsigned not null,

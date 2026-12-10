@@ -39,8 +39,8 @@ const datosPersonales = {
   urlPortfolio: Joi.string().trim().uri().max(500).allow(null).optional(),
 };
 
-// CU18: ids de turnos. Un alumno tiene exactamente uno y un trabajador cero o
-// más; esa regla depende del rol y la controla el servicio.
+// CU18: ids de turnos. Un estudiante tiene exactamente uno y un trabajador
+// ninguno; esa regla depende del rol y la controla el servicio.
 const listaTurnos = Joi.array()
   .items(Joi.number().integer().positive())
   .unique()
@@ -48,7 +48,7 @@ const listaTurnos = Joi.array()
 
 const altaUsuarioSchema = Joi.object({
   ...datosPersonales,
-  // El autorregistro crea siempre un alumno: elige un solo turno.
+  // El autorregistro crea siempre un estudiante: elige un solo turno.
   turnoId: Joi.number().integer().positive().required().messages({
     'any.required': 'Elegí un turno',
     'number.base': 'Elegí un turno',
