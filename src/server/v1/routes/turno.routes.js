@@ -2,7 +2,7 @@ const express = require('express');
 const { autenticar } = require('../middleware/auth.middleware');
 const { requerirRol } = require('../middleware/rol.middleware');
 const turnoController = require('../controllers/turno.controller');
-// Dan de alta turnos: superadmin, administrador y staff.
+// Dan de alta turnos: superadmin y administrador.
 const ROLES_ALTA_TURNOS = ['superadmin', 'administrador'];
 
 const router = express.Router();

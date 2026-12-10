@@ -285,18 +285,21 @@ describe('darDeBaja', () => {
 });
 
 describe('grupos de turno (CU18)', () => {
-  test('crearDeTurno crea el grupo tipo turno con quien crea el turno como responsable', async () => {
+  test('crearDeTurno crea el grupo tipo turno con todos los tutores y líderes como responsables', async () => {
     const conn = mockConexion();
     conn.execute
       .mockResolvedValueOnce([{ insertId: 20 }])
-      .mockResolvedValueOnce([{ affectedRows: 1 }]);
+      .mockResolvedValueOnce([{ affectedRows: 3 }]);
 
     const id = await grupoRepository.crearDeTurno(conn, { turnoId: 7, nombre: 'Turno G1 - Martes', creadoPor: 9 });
 
     expect(id).toBe(20);
     expect(conn.execute.mock.calls[0][0]).toContain("'turno'");
     expect(conn.execute.mock.calls[0][1]).toEqual(['Turno G1 - Martes', 9, 7]);
-    expect(conn.execute.mock.calls[1][1]).toEqual([20, 9]);
+    const [sqlResponsables, params] = conn.execute.mock.calls[1];
+    expect(sqlResponsables).toContain("r.codigo IN ('tutor', 'lider_taller')");
+    expect(sqlResponsables).toContain("e.codigo <> 'dado_de_baja'");
+    expect(params).toEqual([20]);
   });
 
   test('agregarAGruposDeTurnos no pisa a quien ya está (INSERT IGNORE) y sin turnos no consulta', async () => {
@@ -310,6 +313,14 @@ describe('grupos de turno (CU18)', () => {
     expect(conn.query.mock.calls[0][1]).toEqual([15, [1, 2]]);
   });
 
+  test('agregarAGruposDeTurnos sin conexión usa el pool', async () => {
+    pool.query.mockResolvedValue([{}]);
+
+    await grupoRepository.agregarAGruposDeTurnos(null, 15, [1]);
+
+    expect(pool.query).toHaveBeenCalled();
+  });
+
   test('quitarDeGruposDeTurnos saca al usuario solo de los grupos de esos turnos', async () => {
     const conn = mockConexion();
 
@@ -319,18 +330,53 @@ describe('grupos de turno (CU18)', () => {
     expect(conn.query.mock.calls[0][1]).toEqual([15, [3]]);
   });
 
-  test('actualizarResponsablesDeTurno marca responsables y saca a quien deja de serlo sin estar en el turno', async () => {
+  test('agregarComoResponsableDeTurnos lo hace responsable de todos los grupos de turno', async () => {
+    const conn = mockConexion();
+    conn.execute.mockResolvedValue([{}]);
+
+    await grupoRepository.agregarComoResponsableDeTurnos(conn, 15);
+
+    const [sql, params] = conn.execute.mock.calls[0];
+    expect(sql).toContain("g.tipo = 'turno'");
+    expect(sql).toContain('ON DUPLICATE KEY UPDATE es_responsable = 1');
+    expect(params).toEqual([15]);
+  });
+
+  test('quitarDeTodosLosGruposDeTurno lo saca de todos los grupos de turno', async () => {
+    const conn = mockConexion();
+    conn.execute.mockResolvedValue([{}]);
+
+    await grupoRepository.quitarDeTodosLosGruposDeTurno(conn, 15);
+
+    const [sql, params] = conn.execute.mock.calls[0];
+    expect(sql).toMatch(/DELETE gi FROM grupo_integrantes/);
+    expect(sql).toContain("g.tipo = 'turno'");
+    expect(params).toEqual([15]);
+  });
+
+  test('actualizarResponsablesDeTurno deja los automáticos y reemplaza los extras', async () => {
     const conn = mockConexion();
     conn.execute
       .mockResolvedValueOnce([[{ id: 20 }]]) // bloqueo del grupo
-      .mockResolvedValueOnce([{ affectedRows: 1 }]); // DELETE de los que quedan afuera
+      .mockResolvedValueOnce([{ affectedRows: 1 }]); // DELETE de los extras anteriores
 
-    const ok = await grupoRepository.actualizarResponsablesDeTurno(20, 7, [6]);
+    const ok = await grupoRepository.actualizarResponsablesDeTurno(20, [6, 8]);
 
     expect(ok).toBe(true);
-    expect(conn.query.mock.calls[0][1]).toEqual([[6], 20]);
-    expect(conn.execute.mock.calls[1][0]).toMatch(/NOT EXISTS \(SELECT 1 FROM usuario_turnos/);
-    expect(conn.execute.mock.calls[1][1]).toEqual([20, 7]);
+    const [sqlBorrar, paramsBorrar] = conn.execute.mock.calls[1];
+    expect(sqlBorrar).toContain("r.codigo NOT IN ('tutor', 'lider_taller')");
+    expect(paramsBorrar).toEqual([20]);
+    expect(conn.query.mock.calls[0][1]).toEqual([[[20, 6, 1], [20, 8, 1]]]);
+    expect(conn.commit).toHaveBeenCalled();
+  });
+
+  test('actualizarResponsablesDeTurno sin extras solo saca los anteriores', async () => {
+    const conn = mockConexion();
+    conn.execute.mockResolvedValueOnce([[{ id: 20 }]]).mockResolvedValueOnce([{ affectedRows: 1 }]);
+
+    await grupoRepository.actualizarResponsablesDeTurno(20, []);
+
+    expect(conn.query).not.toHaveBeenCalled();
     expect(conn.commit).toHaveBeenCalled();
   });
 
@@ -338,29 +384,43 @@ describe('grupos de turno (CU18)', () => {
     const conn = mockConexion();
     conn.execute.mockResolvedValueOnce([[]]);
 
-    await expect(grupoRepository.actualizarResponsablesDeTurno(20, 7, [6])).resolves.toBe(false);
+    await expect(grupoRepository.actualizarResponsablesDeTurno(20, [6])).resolves.toBe(false);
     expect(conn.rollback).toHaveBeenCalled();
   });
 });
 
-describe('buscarGruposDeTurnosDondeEsUnicoResponsable (CU18)', () => {
-  test('busca en los grupos de esos turnos donde no hay otro responsable', async () => {
-    pool.query.mockResolvedValue([[{ id: 20, nombre: 'Turno G1 - Martes' }]]);
+describe('buscarGruposDeTurnoDondeEsUnicoResponsable (CU18)', () => {
+  test('busca en todos los grupos de turno donde no hay otro responsable', async () => {
+    pool.execute.mockResolvedValue([[{ id: 20, nombre: 'Turno G1 - Martes' }]]);
 
-    const grupos = await grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable(15, [1, 3]);
+    const grupos = await grupoRepository.buscarGruposDeTurnoDondeEsUnicoResponsable(15);
 
-    const [sql, params] = pool.query.mock.calls[0];
-    expect(sql).toContain('g.turno_id IN (?)');
+    const [sql, params] = pool.execute.mock.calls[0];
+    expect(sql).toContain("g.tipo = 'turno'");
     expect(sql).toContain('otro.usuario_id <> ?');
-    expect(params).toEqual([15, [1, 3], 15]);
+    expect(params).toEqual([15, 15]);
     expect(grupos).toEqual([{ id: 20, nombre: 'Turno G1 - Martes' }]);
   });
+});
 
-  test('sin turnos no consulta la base', async () => {
-    await expect(grupoRepository.buscarGruposDeTurnosDondeEsUnicoResponsable(15, [])).resolves.toEqual([]);
-    expect(pool.query).not.toHaveBeenCalled();
+describe('buscarGruposDondeEsResponsable', () => {
+  test('con soloPersonalizados no incluye los grupos de turno', async () => {
+    pool.execute.mockResolvedValue([[]]);
+
+    await grupoRepository.buscarGruposDondeEsResponsable(15, { soloPersonalizados: true });
+
+    expect(pool.execute.mock.calls[0][0]).toContain("g.tipo = 'personalizado'");
+  });
+
+  test('sin opciones incluye todos', async () => {
+    pool.execute.mockResolvedValue([[]]);
+
+    await grupoRepository.buscarGruposDondeEsResponsable(15);
+
+    expect(pool.execute.mock.calls[0][0]).not.toContain("g.tipo = 'personalizado'");
   });
 });
+
 
 describe('listarPersonas (detalle del grupo)', () => {
   test('pagina, ordena responsables primero y cuenta el total', async () => {

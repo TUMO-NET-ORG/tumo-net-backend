@@ -39,7 +39,7 @@ function usuarioBD(cambios = {}) {
     passwordVersion: 0,
     intentosFallidos: 0,
     bloqueadoHasta: null,
-    rol: 'alumno',
+    rol: 'estudiante',
     estado: 'activo',
     ...cambios,
   };
@@ -75,7 +75,7 @@ describe('POST /api/v1/auth/login', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.token).toEqual(expect.any(String));
-    expect(res.body.usuario).toMatchObject({ email: 'ana@tumo.world', rol: 'alumno' });
+    expect(res.body.usuario).toMatchObject({ email: 'ana@tumo.world', rol: 'estudiante' });
     expect(res.body.usuario).not.toHaveProperty('passwordHash');
   });
 
@@ -149,7 +149,7 @@ describe('rutas protegidas (RF7)', () => {
       nombre: 'Ana',
       apellido: 'Pérez',
       email: 'ana@tumo.world',
-      rol: 'alumno',
+      rol: 'estudiante',
       estado: 'activo',
       debeCambiarPassword: false,
     });
@@ -296,7 +296,7 @@ describe('registro: POST /api/v1/usuarios/alta (CU05 2.a / 2.b)', () => {
     usuarioRepository.crearConVerificacion.mockResolvedValue({
       id: 7,
       email: 'ana@tumo.world',
-      rol: 'alumno',
+      rol: 'estudiante',
       estado: 'pendiente_verificacion',
     });
 

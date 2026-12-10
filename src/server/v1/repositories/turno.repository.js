@@ -3,7 +3,7 @@ const grupoRepository = require('./grupo.repository');
 
 const COLUMNAS = 'id, referencia, nombre, fecha_creacion AS fechaCreacion';
 
-// Incluye cuántos alumnos tiene cada turno (sin contar a los dados de baja).
+// Incluye cuántos estudiantes tiene cada turno (sin contar a los dados de baja).
 async function listar() {
   const [turnos] = await pool.execute(
     `SELECT t.id, t.referencia, t.nombre, t.fecha_creacion AS fechaCreacion,
@@ -12,12 +12,12 @@ async function listar() {
                JOIN usuarios u ON u.id = ut.usuario_id
                JOIN roles r ON r.id = u.id_rol
                JOIN estado_usuario e ON e.id = u.id_estado
-              WHERE ut.turno_id = t.id AND r.codigo = 'alumno'
-                AND e.codigo <> 'dado_de_baja') AS cantidadAlumnos
+              WHERE ut.turno_id = t.id AND r.codigo = 'estudiante'
+                AND e.codigo <> 'dado_de_baja') AS cantidadEstudiantes
        FROM turnos t
       ORDER BY t.referencia`,
   );
-  return turnos.map((turno) => ({ ...turno, cantidadAlumnos: Number(turno.cantidadAlumnos) }));
+  return turnos.map((turno) => ({ ...turno, cantidadEstudiantes: Number(turno.cantidadEstudiantes) }));
 }
 
 async function buscarPorId(id) {

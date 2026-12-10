@@ -141,6 +141,10 @@ async function crearPendientePorAdmin(usuario) {
       ],
     );
     await turnoRepository.reemplazarDeUsuario(conexion, resultado.insertId, usuario.turnos ?? []);
+    // Tutores y líderes de taller: responsables de todos los grupos de turno (CU18).
+    if (usuario.responsableDeTurnos) {
+      await grupoRepository.agregarComoResponsableDeTurnos(conexion, resultado.insertId);
+    }
     // Invitación para que la persona defina su contraseña: en la misma
     // transacción, así nunca queda un usuario pendiente sin invitación.
     await conexion.execute(
@@ -178,9 +182,12 @@ const COLUMNAS_EDITABLES = {
   idRol: 'id_rol',
 };
 
-// `turnos` es opcional: si viene, el usuario queda exactamente con esos turnos
-// (en la misma transacción que el resto de los cambios).
-async function actualizar(id, cambios, turnos) {
+/* `turnos` es opcional: si viene, el usuario queda exactamente con esos turnos.
+ `gruposDeTurno` es opcional (CU18): 'agregar' lo hace responsable de todos los
+ grupos de turno (pasa a tutor o líder de taller); 'quitar' lo saca de todos ellos
+ (deja de serlo, o pasa a estudiante: después entra al grupo de su turno).
+ Todo va en la misma transacción que el resto de los cambios. */
+async function actualizar(id, cambios, turnos, gruposDeTurno) {
   const campos = Object.keys(cambios).filter(
     (campo) => COLUMNAS_EDITABLES[campo] && cambios[campo] !== undefined,
   );
@@ -189,7 +196,7 @@ async function actualizar(id, cambios, turnos) {
        WHERE id = ?`;
   const valoresUpdate = [...campos.map((campo) => cambios[campo]), id];
 
-  if (turnos === undefined) {
+  if (turnos === undefined && gruposDeTurno === undefined) {
     if (campos.length > 0) {
       await pool.execute(sentenciaUpdate, valoresUpdate);
     }
@@ -202,7 +209,16 @@ async function actualizar(id, cambios, turnos) {
     if (campos.length > 0) {
       await conexion.execute(sentenciaUpdate, valoresUpdate);
     }
-    await turnoRepository.reemplazarDeUsuario(conexion, id, turnos);
+    // Primero sale de los grupos de turno; después entra al de su turno (si es estudiante).
+    if (gruposDeTurno === 'quitar') {
+      await grupoRepository.quitarDeTodosLosGruposDeTurno(conexion, id);
+    }
+    if (turnos !== undefined) {
+      await turnoRepository.reemplazarDeUsuario(conexion, id, turnos);
+    }
+    if (gruposDeTurno === 'agregar') {
+      await grupoRepository.agregarComoResponsableDeTurnos(conexion, id);
+    }
     const usuario = await buscarPublicoPorId(conexion, id);
     await conexion.commit();
     return usuario;

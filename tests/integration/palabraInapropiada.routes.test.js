@@ -14,7 +14,7 @@ const publicacionRepository = require('../../src/server/v1/repositories/publicac
 
 const URL = '/api/v1/palabras-inapropiadas';
 const PALABRA = { id: 7, palabra: 'tonto', fecha_creacion: '2026-11-26T10:00:00.000Z', fecha_modificacion: null };
-const ROLES_SIN_PERMISO = ['staff', 'tutor', 'alumno'];
+const ROLES_SIN_PERMISO = ['staff', 'tutor', 'estudiante'];
 
 function sesion(rol, id = 1) {
   authRepository.buscarActivoPorId.mockResolvedValue({
@@ -223,18 +223,18 @@ describe('POST /api/v1/palabras-inapropiadas/verificar', () => {
   });
 
   test('cualquier usuario autenticado puede verificar su texto', async () => {
-    const res = await request(app).post(`${URL}/verificar`).set(auth('alumno')).send({ texto: 'Qué Tonto' });
+    const res = await request(app).post(`${URL}/verificar`).set(auth('estudiante')).send({ texto: 'Qué Tonto' });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ palabrasDetectadas: ['tonto'] });
   });
 
   test('un texto limpio no devuelve palabras', async () => {
-    const res = await request(app).post(`${URL}/verificar`).set(auth('alumno')).send({ texto: 'Hola' });
+    const res = await request(app).post(`${URL}/verificar`).set(auth('estudiante')).send({ texto: 'Hola' });
     expect(res.body).toEqual({ palabrasDetectadas: [] });
   });
 
   test('sin texto responde 400', async () => {
-    const res = await request(app).post(`${URL}/verificar`).set(auth('alumno')).send({});
+    const res = await request(app).post(`${URL}/verificar`).set(auth('estudiante')).send({});
     expect(res.status).toBe(400);
   });
 });
@@ -250,7 +250,7 @@ describe('POST /api/v1/publicaciones con palabras inapropiadas', () => {
   test('se rechaza con 400 y la lista de palabras encontradas', async () => {
     const res = await request(app)
       .post('/api/v1/publicaciones')
-      .set(auth('alumno'))
+      .set(auth('estudiante'))
       .field('texto', 'Sos un TONTO')
       .field('disciplina_id', '1');
 
@@ -270,7 +270,7 @@ describe('POST /api/v1/publicaciones con palabras inapropiadas', () => {
 
     const res = await request(app)
       .put('/api/v1/publicaciones/42')
-      .set(auth('alumno'))
+      .set(auth('estudiante'))
       .field('texto', 'Ahora dice tonto')
       .field('disciplina_id', '1');
 
@@ -283,7 +283,7 @@ describe('POST /api/v1/publicaciones con palabras inapropiadas', () => {
   test('sin palabras inapropiadas se crea (201)', async () => {
     const res = await request(app)
       .post('/api/v1/publicaciones')
-      .set(auth('alumno'))
+      .set(auth('estudiante'))
       .field('texto', 'Hoy aprendimos robótica')
       .field('disciplina_id', '1');
 
