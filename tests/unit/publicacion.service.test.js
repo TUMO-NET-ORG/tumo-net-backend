@@ -9,10 +9,18 @@ jest.mock('../../src/server/v1/repositories/palabraInapropiada.repository');
 const fs = require('fs');
 const publicacionRepository = require('../../src/server/v1/repositories/publicacion.repository');
 const palabraRepository = require('../../src/server/v1/repositories/palabraInapropiada.repository');
+const { reaccionSchema } = require('../../src/server/v1/validators/publicacion.validator');
 const {
   crearPublicacion,
   editarPublicacion,
   listarPublicaciones,
+  reaccionarPublicacion,
+  reaccionarComentarioPublicacion,
+  listarComentariosPublicacion,
+  crearComentarioPublicacion,
+  editarComentarioPublicacion,
+  darDeBajaComentarioPublicacion,
+  borrarComentarioPermanentementePublicacion,
   darDeBajaPublicacion,
   borrarPermanentementePublicacion,
   verificarSinPalabrasInapropiadas,
@@ -152,10 +160,56 @@ describe('gestión de publicaciones', () => {
 
       expect(resultado.paginacion.total).toBe(0);
       expect(publicacionRepository.listar).toHaveBeenCalledWith(
-        { pagina: 1, limite: 20, estado: 'dadas_de_baja' },
+        { pagina: 1, limite: 20, estado: 'dadas_de_baja', usuarioId: undefined },
       );
     },
   );
+
+  test('incluye al usuario autenticado al listar reacciones propias', async () => {
+    publicacionRepository.listar.mockResolvedValue({ publicaciones: [], total: 0 });
+
+    await listarPublicaciones(
+      { pagina: 1, limite: 20, estado: 'activas' },
+      { id: 17, rol: 'estudiante' },
+    );
+
+    expect(publicacionRepository.listar).toHaveBeenCalledWith({
+      pagina: 1,
+      limite: 20,
+      estado: 'activas',
+      usuarioId: 17,
+    });
+  });
+
+  test('guarda o quita la reacción elegida para esa publicación', async () => {
+    publicacionRepository.reaccionar.mockResolvedValue({ tipo: 'celebrar' });
+
+    await expect(reaccionarPublicacion(42, 'celebrar', 17)).resolves.toEqual({
+      tipo: 'celebrar',
+    });
+    expect(publicacionRepository.reaccionar).toHaveBeenCalledWith({
+      publicacionId: 42,
+      usuarioId: 17,
+      tipo: 'celebrar',
+    });
+  });
+
+  test('quitar la reacción propia devuelve null si la publicación sigue activa', async () => {
+    publicacionRepository.reaccionar.mockResolvedValue(null);
+    publicacionRepository.existePublicacionActiva.mockResolvedValue(true);
+
+    await expect(reaccionarPublicacion(42, 'celebrar', 17)).resolves.toBeNull();
+  });
+
+  test('rechaza reaccionar a una publicación que no está activa', async () => {
+    publicacionRepository.reaccionar.mockResolvedValue(null);
+    publicacionRepository.existePublicacionActiva.mockResolvedValue(false);
+
+    await expect(reaccionarPublicacion(42, 'apoyar', 17)).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'PUBLICACION_NO_ENCONTRADA',
+    });
+  });
 
   test('no permite dar de baja la publicación de otra persona', async () => {
     publicacionRepository.buscarParaGestionar.mockResolvedValue({
@@ -193,5 +247,209 @@ describe('gestión de publicaciones', () => {
       code: 'PUBLICACION_NO_ENCONTRADA',
     });
     expect(fs.promises.unlink).not.toHaveBeenCalled();
+  });
+});
+
+describe('comentarios de publicaciones', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    palabraRepository.listarTodas.mockResolvedValue([]);
+  });
+
+  describe('validación de reacciones', () => {
+    test.each(['recomendar', 'celebrar', 'apoyar', 'encantar', 'interesar'])(
+      'acepta la reacción %s',
+      (tipo) => {
+        expect(reaccionSchema.validate({ tipo }).error).toBeUndefined();
+      },
+    );
+
+    test('rechaza tipos de reacción no permitidos', () => {
+      expect(reaccionSchema.validate({ tipo: 'disgustar' }).error).toBeDefined();
+    });
+  });
+
+  test('lista comentarios de publicaciones activas', async () => {
+    const comentarios = [{ id: 1, publicacion_id: 42, texto: '¡Buen trabajo!' }];
+    publicacionRepository.existePublicacionActiva.mockResolvedValue(true);
+    publicacionRepository.listarComentarios.mockResolvedValue(comentarios);
+
+    await expect(
+      listarComentariosPublicacion(42, { id: 17, rol: 'estudiante' }),
+    ).resolves.toEqual(comentarios);
+    expect(publicacionRepository.listarComentarios).toHaveBeenCalledWith(42, 17, false);
+  });
+
+  test.each(['administrador', 'superadmin'])(
+    '%s puede incluir en la lista los comentarios borrados lógicamente',
+    async (rol) => {
+      publicacionRepository.existePublicacionActiva.mockResolvedValue(true);
+      publicacionRepository.listarComentarios.mockResolvedValue([]);
+
+      await listarComentariosPublicacion(42, { id: 17, rol });
+
+      expect(publicacionRepository.listarComentarios).toHaveBeenCalledWith(42, 17, true);
+    },
+  );
+
+  test('un usuario normal no puede solicitar comentarios borrados', async () => {
+    publicacionRepository.existePublicacionActiva.mockResolvedValue(true);
+    publicacionRepository.listarComentarios.mockResolvedValue([]);
+
+    await listarComentariosPublicacion(42, { id: 17, rol: 'estudiante' });
+
+    expect(publicacionRepository.listarComentarios).toHaveBeenCalledWith(42, 17, false);
+  });
+
+  test('guarda o quita una reacción a un comentario con el usuario autenticado', async () => {
+    publicacionRepository.reaccionarComentario.mockResolvedValue({ tipo: 'apoyar' });
+
+    await expect(
+      reaccionarComentarioPublicacion(42, 9, 'apoyar', 17),
+    ).resolves.toEqual({ tipo: 'apoyar' });
+    expect(publicacionRepository.reaccionarComentario).toHaveBeenCalledWith({
+      publicacionId: 42,
+      comentarioId: 9,
+      usuarioId: 17,
+      tipo: 'apoyar',
+    });
+  });
+
+  test('no permite reaccionar comentarios que no pertenecen a la publicación activa', async () => {
+    publicacionRepository.reaccionarComentario.mockResolvedValue(null);
+    publicacionRepository.existeComentarioActivo.mockResolvedValue(false);
+
+    await expect(
+      reaccionarComentarioPublicacion(42, 9, 'apoyar', 17),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'COMENTARIO_NO_ENCONTRADO',
+    });
+  });
+
+  test('quitar una reacción del comentario no se considera un error', async () => {
+    publicacionRepository.reaccionarComentario.mockResolvedValue(null);
+    publicacionRepository.existeComentarioActivo.mockResolvedValue(true);
+
+    await expect(
+      reaccionarComentarioPublicacion(42, 9, 'apoyar', 17),
+    ).resolves.toBeNull();
+  });
+
+  test('guarda el comentario asociado a la publicación y al usuario autenticado', async () => {
+    const comentario = { id: 7, publicacion_id: 42, usuario_id: 5, texto: '¡Buen trabajo!' };
+    publicacionRepository.crearComentario.mockResolvedValue(comentario);
+
+    await expect(
+      crearComentarioPublicacion(42, { texto: '¡Buen trabajo!' }, 5),
+    ).resolves.toEqual(comentario);
+    expect(publicacionRepository.crearComentario).toHaveBeenCalledWith({
+      publicacionId: 42,
+      usuarioId: 5,
+      texto: '¡Buen trabajo!',
+    });
+  });
+
+  test('no permite comentar publicaciones dadas de baja', async () => {
+    publicacionRepository.crearComentario.mockResolvedValue(null);
+
+    await expect(
+      crearComentarioPublicacion(42, { texto: 'Comentario' }, 5),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'PUBLICACION_NO_ENCONTRADA',
+    });
+  });
+
+  test('rechaza comentarios con palabras inapropiadas sin guardarlos', async () => {
+    palabraRepository.listarTodas.mockResolvedValue(['insulto']);
+
+    await expect(
+      crearComentarioPublicacion(42, { texto: 'Un insulto' }, 5),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'CONTENIDO_INAPROPIADO',
+      extra: { palabras: ['insulto'] },
+    });
+    expect(publicacionRepository.crearComentario).not.toHaveBeenCalled();
+  });
+
+  test('edita un comentario propio y devuelve el comentario actualizado', async () => {
+    const comentario = { id: 9, texto: 'Texto corregido', fecha_edicion: '2026-12-10 12:00:00' };
+    publicacionRepository.editarComentario.mockResolvedValue({
+      estado: 'editado',
+      comentario,
+    });
+
+    await expect(
+      editarComentarioPublicacion(42, 9, { texto: 'Texto corregido' }, 17),
+    ).resolves.toEqual(comentario);
+    expect(publicacionRepository.editarComentario).toHaveBeenCalledWith({
+      publicacionId: 42,
+      comentarioId: 9,
+      usuarioId: 17,
+      texto: 'Texto corregido',
+    });
+  });
+
+  test.each([
+    ['sin_permiso', 'SIN_PERMISO_COMENTARIO'],
+    ['ventana_expirada', 'PLAZO_EDICION_COMENTARIO_EXPIRADO'],
+    ['no_encontrado', 'COMENTARIO_NO_ENCONTRADO'],
+  ])('rechaza la edición si el repositorio informa %s', async (estado, code) => {
+    publicacionRepository.editarComentario.mockResolvedValue({ estado });
+
+    await expect(
+      editarComentarioPublicacion(42, 9, { texto: 'Texto nuevo' }, 17),
+    ).rejects.toMatchObject({ code });
+  });
+
+  test('da de baja lógicamente solo un comentario propio', async () => {
+    publicacionRepository.darDeBajaComentario.mockResolvedValue({ estado: 'eliminado' });
+
+    await expect(
+      darDeBajaComentarioPublicacion(42, 9, { id: 17, rol: 'estudiante' }),
+    ).resolves.toBeUndefined();
+    expect(publicacionRepository.darDeBajaComentario).toHaveBeenCalledWith({
+      publicacionId: 42,
+      comentarioId: 9,
+      usuarioId: 17,
+    });
+  });
+
+  test.each(['administrador', 'superadmin'])(
+    '%s no puede dar de baja lógicamente comentarios',
+    async (rol) => {
+      await expect(
+        darDeBajaComentarioPublicacion(42, 9, { id: 17, rol }),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        code: 'BAJA_LOGICA_COMENTARIO_NO_PERMITIDA',
+      });
+      expect(publicacionRepository.darDeBajaComentario).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    ['sin_permiso', 'SIN_PERMISO_COMENTARIO'],
+    ['no_encontrado', 'COMENTARIO_NO_ENCONTRADO'],
+  ])('rechaza la baja lógica si el repositorio informa %s', async (estado, code) => {
+    publicacionRepository.darDeBajaComentario.mockResolvedValue({ estado });
+
+    await expect(
+      darDeBajaComentarioPublicacion(42, 9, { id: 17, rol: 'estudiante' }),
+    ).rejects.toMatchObject({
+      code,
+    });
+  });
+
+  test('permite borrar permanentemente un comentario y detecta si no existe', async () => {
+    publicacionRepository.borrarComentarioPermanentemente.mockResolvedValue(true);
+    await expect(borrarComentarioPermanentementePublicacion(42, 9)).resolves.toBeUndefined();
+
+    publicacionRepository.borrarComentarioPermanentemente.mockResolvedValue(false);
+    await expect(borrarComentarioPermanentementePublicacion(42, 9)).rejects.toMatchObject({
+      code: 'COMENTARIO_NO_ENCONTRADO',
+    });
   });
 });

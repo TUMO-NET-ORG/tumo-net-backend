@@ -1,4 +1,5 @@
 const pool = require('../../../config/db');
+const { TIPOS_REACCION } = require('../utils/reacciones');
 
 async function listarDisciplinas() {
   const [filas] = await pool.execute(
@@ -15,7 +16,7 @@ async function buscarDisciplina(disciplinaId) {
   return filas[0] ?? null;
 }
 
-async function listar({ pagina, limite, disciplina, estado }) {
+async function listar({ pagina, limite, disciplina, estado, usuarioId }) {
   const condiciones = ['p.activo = ?'];
   const parametros = [estado === 'dadas_de_baja' ? 0 : 1];
 
@@ -30,6 +31,10 @@ async function listar({ pagina, limite, disciplina, estado }) {
   const [publicaciones] = await pool.query(
     `SELECT p.id, p.usuario_id, p.texto, p.enlace_url, p.fecha_creacion,
             p.fecha_eliminacion, p.eliminado_por,
+            (SELECT COUNT(*) FROM comentarios_publicacion c
+              WHERE c.publicacion_id = p.id AND c.activo = 1) AS cantidad_comentarios,
+            (SELECT r.tipo FROM reacciones_publicacion r
+              WHERE r.publicacion_id = p.id AND r.usuario_id = ?) AS mi_reaccion,
             u.nombre AS autor_nombre, u.apellido AS autor_apellido,
             eliminador.nombre AS eliminador_nombre,
             eliminador.apellido AS eliminador_apellido,
@@ -42,7 +47,7 @@ async function listar({ pagina, limite, disciplina, estado }) {
       WHERE ${where}
       ORDER BY p.fecha_creacion DESC, p.id DESC
       LIMIT ? OFFSET ?`,
-    [...parametros, limite, offset],
+    [usuarioId, ...parametros, limite, offset],
   );
 
   if (publicaciones.length === 0) {
@@ -64,6 +69,14 @@ async function listar({ pagina, limite, disciplina, estado }) {
     [ids],
   );
 
+  const [reacciones] = await pool.query(
+    `SELECT publicacion_id, tipo, COUNT(*) AS cantidad
+       FROM reacciones_publicacion
+      WHERE publicacion_id IN (?)
+      GROUP BY publicacion_id, tipo`,
+    [ids],
+  );
+
   const [[{ total }]] = await pool.query(
     `SELECT COUNT(*) AS total
        FROM publicaciones p
@@ -80,13 +93,311 @@ async function listar({ pagina, limite, disciplina, estado }) {
     imagenesPorPublicacion.get(imagen.publicacion_id).push(imagen);
   }
 
+  const reaccionesPorPublicacion = new Map();
+  for (const publicacionId of ids) {
+    reaccionesPorPublicacion.set(
+      publicacionId,
+      Object.fromEntries(TIPOS_REACCION.map((tipo) => [tipo, 0])),
+    );
+  }
+  for (const reaccion of reacciones) {
+    reaccionesPorPublicacion.get(reaccion.publicacion_id)[reaccion.tipo] = Number(reaccion.cantidad);
+  }
+
   return {
     publicaciones: publicaciones.map((publicacion) => ({
       ...publicacion,
       imagenes: imagenesPorPublicacion.get(publicacion.id) || [],
+      reacciones: reaccionesPorPublicacion.get(publicacion.id),
     })),
     total,
   };
+}
+
+async function reaccionar({ publicacionId, usuarioId, tipo }) {
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+    const [[publicacion]] = await conexion.execute(
+      `SELECT id FROM publicaciones
+        WHERE id = ? AND activo = 1
+        FOR UPDATE`,
+      [publicacionId],
+    );
+    if (!publicacion) {
+      await conexion.rollback();
+      return null;
+    }
+
+    const [[reaccionActual]] = await conexion.execute(
+      `SELECT id, tipo FROM reacciones_publicacion
+        WHERE publicacion_id = ? AND usuario_id = ?
+        FOR UPDATE`,
+      [publicacionId, usuarioId],
+    );
+
+    let reaccion = { tipo };
+    if (reaccionActual?.tipo === tipo) {
+      await conexion.execute(
+        'DELETE FROM reacciones_publicacion WHERE id = ?',
+        [reaccionActual.id],
+      );
+      reaccion = null;
+    } else if (reaccionActual) {
+      await conexion.execute(
+        'UPDATE reacciones_publicacion SET tipo = ?, fecha_creacion = CURRENT_TIMESTAMP WHERE id = ?',
+        [tipo, reaccionActual.id],
+      );
+    } else {
+      await conexion.execute(
+        `INSERT INTO reacciones_publicacion (publicacion_id, usuario_id, tipo)
+         VALUES (?, ?, ?)`,
+        [publicacionId, usuarioId, tipo],
+      );
+    }
+
+    await conexion.commit();
+    return reaccion;
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
+}
+
+async function existePublicacionActiva(publicacionId) {
+  const [filas] = await pool.execute(
+    'SELECT id FROM publicaciones WHERE id = ? AND activo = 1',
+    [publicacionId],
+  );
+  return filas.length > 0;
+}
+
+async function listarComentarios(publicacionId, usuarioId, incluirEliminados) {
+  const [comentarios] = await pool.execute(
+    `SELECT c.id, c.publicacion_id, c.usuario_id, c.texto, c.fecha_creacion,
+            c.fecha_edicion, c.activo, c.fecha_eliminacion, c.eliminado_por,
+            (c.activo = 1 AND c.usuario_id = ?
+              AND c.fecha_creacion >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 5 MINUTE))
+              AS puede_editar,
+            u.nombre AS autor_nombre, u.apellido AS autor_apellido,
+            (SELECT r.tipo FROM reacciones_comentario r
+              WHERE r.comentario_id = c.id AND r.usuario_id = ?) AS mi_reaccion
+       FROM comentarios_publicacion c
+       JOIN usuarios u ON u.id = c.usuario_id
+      WHERE c.publicacion_id = ? AND (c.activo = 1 OR ? = 1)
+      ORDER BY c.fecha_creacion, c.id`,
+    [usuarioId, usuarioId, publicacionId, incluirEliminados ? 1 : 0],
+  );
+
+  if (comentarios.length === 0) return comentarios;
+  const ids = comentarios.map((comentario) => comentario.id);
+  const [reacciones] = await pool.query(
+    `SELECT comentario_id, tipo, COUNT(*) AS cantidad
+       FROM reacciones_comentario
+      WHERE comentario_id IN (?)
+      GROUP BY comentario_id, tipo`,
+    [ids],
+  );
+  const reaccionesPorComentario = new Map(
+    ids.map((comentarioId) => [
+      comentarioId,
+      Object.fromEntries(TIPOS_REACCION.map((tipo) => [tipo, 0])),
+    ]),
+  );
+  for (const reaccion of reacciones) {
+    reaccionesPorComentario.get(reaccion.comentario_id)[reaccion.tipo] = Number(reaccion.cantidad);
+  }
+  for (const comentario of comentarios) {
+    comentario.reacciones = reaccionesPorComentario.get(comentario.id);
+  }
+  return comentarios;
+}
+
+async function reaccionarComentario({ publicacionId, comentarioId, usuarioId, tipo }) {
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+    const [[comentario]] = await conexion.execute(
+      `SELECT c.id
+         FROM comentarios_publicacion c
+         JOIN publicaciones p ON p.id = c.publicacion_id
+        WHERE c.id = ? AND c.publicacion_id = ? AND c.activo = 1 AND p.activo = 1
+        FOR UPDATE`,
+      [comentarioId, publicacionId],
+    );
+    if (!comentario) {
+      await conexion.rollback();
+      return null;
+    }
+
+    const [[reaccionActual]] = await conexion.execute(
+      `SELECT id, tipo FROM reacciones_comentario
+        WHERE comentario_id = ? AND usuario_id = ?
+        FOR UPDATE`,
+      [comentarioId, usuarioId],
+    );
+
+    let reaccion = { tipo };
+    if (reaccionActual?.tipo === tipo) {
+      await conexion.execute(
+        'DELETE FROM reacciones_comentario WHERE id = ?',
+        [reaccionActual.id],
+      );
+      reaccion = null;
+    } else if (reaccionActual) {
+      await conexion.execute(
+        'UPDATE reacciones_comentario SET tipo = ?, fecha_creacion = CURRENT_TIMESTAMP WHERE id = ?',
+        [tipo, reaccionActual.id],
+      );
+    } else {
+      await conexion.execute(
+        `INSERT INTO reacciones_comentario (comentario_id, usuario_id, tipo)
+         VALUES (?, ?, ?)`,
+        [comentarioId, usuarioId, tipo],
+      );
+    }
+
+    await conexion.commit();
+    return reaccion;
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
+}
+
+async function existeComentarioActivo(publicacionId, comentarioId) {
+  const [filas] = await pool.execute(
+    `SELECT c.id
+       FROM comentarios_publicacion c
+       JOIN publicaciones p ON p.id = c.publicacion_id
+      WHERE c.id = ? AND c.publicacion_id = ? AND c.activo = 1 AND p.activo = 1`,
+    [comentarioId, publicacionId],
+  );
+  return filas.length > 0;
+}
+
+async function crearComentario({ publicacionId, usuarioId, texto }) {
+  const [resultado] = await pool.execute(
+    `INSERT INTO comentarios_publicacion (publicacion_id, usuario_id, texto)
+     SELECT ?, ?, ?
+       FROM publicaciones
+      WHERE id = ? AND activo = 1`,
+    [publicacionId, usuarioId, texto, publicacionId],
+  );
+  if (resultado.affectedRows === 0) return null;
+
+  const [filas] = await pool.execute(
+    `SELECT c.id, c.publicacion_id, c.usuario_id, c.texto, c.fecha_creacion,
+            c.fecha_edicion, c.activo, c.fecha_eliminacion, c.eliminado_por,
+            (c.fecha_creacion >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 5 MINUTE)) AS puede_editar,
+            u.nombre AS autor_nombre, u.apellido AS autor_apellido
+       FROM comentarios_publicacion c
+       JOIN usuarios u ON u.id = c.usuario_id
+      WHERE c.id = ?`,
+    [resultado.insertId],
+  );
+  return filas[0];
+}
+
+async function editarComentario({ publicacionId, comentarioId, usuarioId, texto }) {
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+    const [[comentario]] = await conexion.execute(
+      `SELECT c.id, c.usuario_id,
+              (c.fecha_creacion >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 5 MINUTE)) AS puede_editar
+         FROM comentarios_publicacion c
+         JOIN publicaciones p ON p.id = c.publicacion_id
+        WHERE c.id = ? AND c.publicacion_id = ? AND c.activo = 1 AND p.activo = 1
+        FOR UPDATE`,
+      [comentarioId, publicacionId],
+    );
+    if (!comentario) {
+      await conexion.rollback();
+      return { estado: 'no_encontrado' };
+    }
+    if (Number(comentario.usuario_id) !== Number(usuarioId)) {
+      await conexion.rollback();
+      return { estado: 'sin_permiso' };
+    }
+    if (!comentario.puede_editar) {
+      await conexion.rollback();
+      return { estado: 'ventana_expirada' };
+    }
+
+    await conexion.execute(
+      `UPDATE comentarios_publicacion
+          SET texto = ?, fecha_edicion = CURRENT_TIMESTAMP
+        WHERE id = ?`,
+      [texto, comentarioId],
+    );
+    const [filas] = await conexion.execute(
+      `SELECT c.id, c.publicacion_id, c.usuario_id, c.texto, c.fecha_creacion,
+              c.fecha_edicion, c.activo, c.fecha_eliminacion, c.eliminado_por,
+              (c.fecha_creacion >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 5 MINUTE)) AS puede_editar,
+              u.nombre AS autor_nombre, u.apellido AS autor_apellido
+         FROM comentarios_publicacion c
+         JOIN usuarios u ON u.id = c.usuario_id
+        WHERE c.id = ?`,
+      [comentarioId],
+    );
+    await conexion.commit();
+    return { estado: 'editado', comentario: filas[0] };
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
+}
+
+async function darDeBajaComentario({ publicacionId, comentarioId, usuarioId }) {
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+    const [[comentario]] = await conexion.execute(
+      `SELECT c.id, c.usuario_id
+         FROM comentarios_publicacion c
+         JOIN publicaciones p ON p.id = c.publicacion_id
+        WHERE c.id = ? AND c.publicacion_id = ? AND c.activo = 1 AND p.activo = 1
+        FOR UPDATE`,
+      [comentarioId, publicacionId],
+    );
+    if (!comentario) {
+      await conexion.rollback();
+      return { estado: 'no_encontrado' };
+    }
+    if (Number(comentario.usuario_id) !== Number(usuarioId)) {
+      await conexion.rollback();
+      return { estado: 'sin_permiso' };
+    }
+
+    await conexion.execute(
+      `UPDATE comentarios_publicacion
+          SET activo = 0, fecha_eliminacion = CURRENT_TIMESTAMP, eliminado_por = ?
+        WHERE id = ?`,
+      [usuarioId, comentarioId],
+    );
+    await conexion.commit();
+    return { estado: 'eliminado' };
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
+}
+
+async function borrarComentarioPermanentemente(publicacionId, comentarioId) {
+  const [resultado] = await pool.execute(
+    'DELETE FROM comentarios_publicacion WHERE id = ? AND publicacion_id = ?',
+    [comentarioId, publicacionId],
+  );
+  return resultado.affectedRows > 0;
 }
 
 async function buscarParaGestionar(publicacionId) {
@@ -284,6 +595,15 @@ module.exports = {
   listarDisciplinas,
   buscarDisciplina,
   listar,
+  reaccionar,
+  existePublicacionActiva,
+  listarComentarios,
+  reaccionarComentario,
+  existeComentarioActivo,
+  crearComentario,
+  editarComentario,
+  darDeBajaComentario,
+  borrarComentarioPermanentemente,
   crear,
   buscarPorId,
   buscarParaGestionar,
