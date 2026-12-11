@@ -35,6 +35,18 @@ const router = express.Router();
 
 router.get('/disciplinas', autenticar, publicacionController.listarDisciplinas);
 router.get('/', autenticar, publicacionController.listarPublicaciones);
+router.get('/:id/comentarios', autenticar, publicacionController.listarComentarios);
+router.post('/:id/comentarios', autenticar, publicacionController.crearComentario);
+router.post('/:id/comentarios/:comentarioId/reacciones', autenticar, publicacionController.reaccionarComentario);
+router.put('/:id/comentarios/:comentarioId', autenticar, publicacionController.editarComentario);
+router.delete('/:id/comentarios/:comentarioId', autenticar, publicacionController.darDeBajaComentario);
+router.delete(
+  '/:id/comentarios/:comentarioId/permanente',
+  autenticar,
+  requerirRol('administrador', 'superadmin'),
+  publicacionController.borrarComentarioPermanentemente,
+);
+router.post('/:id/reacciones', autenticar, publicacionController.reaccionarPublicacion);
 router.post('/', autenticar, upload.array('imagenes', 10), publicacionController.crearPublicacion);
 router.put('/:id', autenticar, upload.array('imagenes', 10), publicacionController.editarPublicacion);
 router.delete('/:id', autenticar, publicacionController.darDeBajaPublicacion);

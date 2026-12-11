@@ -7,12 +7,12 @@ const { ROLES_ADMINISTRADORES } = require('../utils/roles');
 
 /* CU04 (RF43): si el texto tiene palabras de la lista, se rechaza y se avisa cuáles.
  Usarla también al editar una publicación. */
-async function verificarSinPalabrasInapropiadas(texto) {
+async function verificarSinPalabrasInapropiadas(texto, tipoContenido = 'La publicación') {
   const palabras = await detectarPalabras(texto);
   if (palabras.length > 0) {
     throw new AppError(
       400,
-      `La publicación contiene palabras inapropiadas: ${palabras.join(', ')}`,
+      `${tipoContenido} contiene palabras inapropiadas: ${palabras.join(', ')}`,
       'CONTENIDO_INAPROPIADO',
       { palabras },
     );
@@ -34,7 +34,10 @@ async function listarPublicaciones(datos, usuarioActual) {
       'SIN_PERMISO_PUBLICACIONES_ELIMINADAS',
     );
   }
-  const { publicaciones, total } = await publicacionRepository.listar(datos);
+  const { publicaciones, total } = await publicacionRepository.listar({
+    ...datos,
+    usuarioId: usuarioActual.id,
+  });
   return {
     publicaciones,
     paginacion: {
@@ -44,6 +47,122 @@ async function listarPublicaciones(datos, usuarioActual) {
       totalPaginas: Math.ceil(total / datos.limite),
     },
   };
+}
+
+async function reaccionarPublicacion(publicacionId, tipo, usuarioId) {
+  const reaccion = await publicacionRepository.reaccionar({
+    publicacionId,
+    usuarioId,
+    tipo,
+  });
+  if (reaccion === null && !(await publicacionRepository.existePublicacionActiva(publicacionId))) {
+    throw new AppError(404, 'La publicación no existe', 'PUBLICACION_NO_ENCONTRADA');
+  }
+  return reaccion;
+}
+
+async function listarComentariosPublicacion(publicacionId, usuarioActual) {
+  const existe = await publicacionRepository.existePublicacionActiva(publicacionId);
+  if (!existe) {
+    throw new AppError(404, 'La publicación no existe', 'PUBLICACION_NO_ENCONTRADA');
+  }
+  return publicacionRepository.listarComentarios(
+    publicacionId,
+    usuarioActual.id,
+    ROLES_ADMINISTRADORES.includes(usuarioActual.rol),
+  );
+}
+
+async function reaccionarComentarioPublicacion(publicacionId, comentarioId, tipo, usuarioId) {
+  const reaccion = await publicacionRepository.reaccionarComentario({
+    publicacionId,
+    comentarioId,
+    usuarioId,
+    tipo,
+  });
+  if (
+    reaccion === null
+    && !(await publicacionRepository.existeComentarioActivo(publicacionId, comentarioId))
+  ) {
+    throw new AppError(404, 'El comentario no existe', 'COMENTARIO_NO_ENCONTRADO');
+  }
+  return reaccion;
+}
+
+async function crearComentarioPublicacion(publicacionId, datos, usuarioId) {
+  await verificarSinPalabrasInapropiadas(datos.texto, 'El comentario');
+  const comentario = await publicacionRepository.crearComentario({
+    publicacionId,
+    usuarioId,
+    texto: datos.texto,
+  });
+  if (!comentario) {
+    throw new AppError(404, 'La publicación no existe', 'PUBLICACION_NO_ENCONTRADA');
+  }
+  return comentario;
+}
+
+async function editarComentarioPublicacion(publicacionId, comentarioId, datos, usuarioId) {
+  await verificarSinPalabrasInapropiadas(datos.texto, 'El comentario');
+  const resultado = await publicacionRepository.editarComentario({
+    publicacionId,
+    comentarioId,
+    usuarioId,
+    texto: datos.texto,
+  });
+  if (resultado.estado === 'no_encontrado') {
+    throw new AppError(404, 'El comentario no existe', 'COMENTARIO_NO_ENCONTRADO');
+  }
+  if (resultado.estado === 'sin_permiso') {
+    throw new AppError(
+      403,
+      'Solo podés editar tus propios comentarios',
+      'SIN_PERMISO_COMENTARIO',
+    );
+  }
+  if (resultado.estado === 'ventana_expirada') {
+    throw new AppError(
+      403,
+      'Solo podés editar tu comentario durante los primeros 5 minutos',
+      'PLAZO_EDICION_COMENTARIO_EXPIRADO',
+    );
+  }
+  return resultado.comentario;
+}
+
+async function darDeBajaComentarioPublicacion(publicacionId, comentarioId, usuarioActual) {
+  if (ROLES_ADMINISTRADORES.includes(usuarioActual.rol)) {
+    throw new AppError(
+      403,
+      'Los administradores solo pueden borrar comentarios permanentemente',
+      'BAJA_LOGICA_COMENTARIO_NO_PERMITIDA',
+    );
+  }
+  const resultado = await publicacionRepository.darDeBajaComentario({
+    publicacionId,
+    comentarioId,
+    usuarioId: usuarioActual.id,
+  });
+  if (resultado.estado === 'no_encontrado') {
+    throw new AppError(404, 'El comentario no existe', 'COMENTARIO_NO_ENCONTRADO');
+  }
+  if (resultado.estado === 'sin_permiso') {
+    throw new AppError(
+      403,
+      'Solo podés eliminar tus propios comentarios',
+      'SIN_PERMISO_COMENTARIO',
+    );
+  }
+}
+
+async function borrarComentarioPermanentementePublicacion(publicacionId, comentarioId) {
+  const eliminado = await publicacionRepository.borrarComentarioPermanentemente(
+    publicacionId,
+    comentarioId,
+  );
+  if (!eliminado) {
+    throw new AppError(404, 'El comentario no existe', 'COMENTARIO_NO_ENCONTRADO');
+  }
 }
 
 /* Multer guarda las imágenes antes de validar. Si la publicación no se llega a
@@ -208,6 +327,13 @@ async function borrarPermanentementePublicacion(publicacionId) {
 module.exports = {
   listarDisciplinas,
   listarPublicaciones,
+  reaccionarPublicacion,
+  listarComentariosPublicacion,
+  reaccionarComentarioPublicacion,
+  crearComentarioPublicacion,
+  editarComentarioPublicacion,
+  darDeBajaComentarioPublicacion,
+  borrarComentarioPermanentementePublicacion,
   crearPublicacion,
   editarPublicacion,
   darDeBajaPublicacion,

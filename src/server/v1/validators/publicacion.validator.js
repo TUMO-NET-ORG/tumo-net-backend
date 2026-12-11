@@ -1,4 +1,5 @@
 const Joi = require('joi');
+const { TIPOS_REACCION } = require('../utils/reacciones');
 
 const crearPublicacionSchema = Joi.object({
   texto: Joi.string().trim().min(1).max(5000).required(),
@@ -17,6 +18,19 @@ const idPublicacionSchema = Joi.object({
   id: Joi.number().integer().positive().required(),
 });
 
+const idsComentarioSchema = Joi.object({
+  id: Joi.number().integer().positive().required(),
+  comentarioId: Joi.number().integer().positive().required(),
+});
+
+const crearComentarioSchema = Joi.object({
+  texto: Joi.string().trim().min(1).max(2000).required(),
+});
+
+const reaccionSchema = Joi.object({
+  tipo: Joi.string().valid(...TIPOS_REACCION).required(),
+});
+
 const listarPublicacionesSchema = Joi.object({
   pagina: Joi.number().integer().min(1).default(1),
   limite: Joi.number().integer().min(1).max(100).default(20),
@@ -28,5 +42,8 @@ module.exports = {
   crearPublicacionSchema,
   editarPublicacionSchema,
   idPublicacionSchema,
+  idsComentarioSchema,
+  crearComentarioSchema,
+  reaccionSchema,
   listarPublicacionesSchema,
 };

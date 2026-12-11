@@ -2,6 +2,9 @@ const {
   crearPublicacionSchema,
   editarPublicacionSchema,
   idPublicacionSchema,
+  idsComentarioSchema,
+  crearComentarioSchema,
+  reaccionSchema,
   listarPublicacionesSchema,
 } = require('../validators/publicacion.validator');
 const publicacionService = require('../services/publicacion.service');
@@ -25,6 +28,125 @@ async function listarPublicaciones(req, res) {
     req.usuario,
   );
   return res.status(200).json(resultado);
+}
+
+async function listarComentarios(req, res) {
+  const validacionId = idPublicacionSchema.validate(req.params);
+  if (validacionId.error) {
+    return responderDatosInvalidos(res, validacionId.error);
+  }
+  const comentarios = await publicacionService.listarComentariosPublicacion(
+    validacionId.value.id,
+    req.usuario,
+  );
+  return res.status(200).json({ comentarios });
+}
+
+async function reaccionarComentario(req, res) {
+  const validacionIds = idsComentarioSchema.validate(req.params);
+  if (validacionIds.error) {
+    return responderDatosInvalidos(res, validacionIds.error);
+  }
+  const validacion = reaccionSchema.validate(req.body, {
+    abortEarly: false,
+    stripUnknown: true,
+  });
+  if (validacion.error) {
+    return responderDatosInvalidos(res, validacion.error);
+  }
+  const reaccion = await publicacionService.reaccionarComentarioPublicacion(
+    validacionIds.value.id,
+    validacionIds.value.comentarioId,
+    validacion.value.tipo,
+    req.usuario.id,
+  );
+  return res.status(200).json({ reaccion });
+}
+
+async function reaccionarPublicacion(req, res) {
+  const validacionId = idPublicacionSchema.validate(req.params);
+  if (validacionId.error) {
+    return responderDatosInvalidos(res, validacionId.error);
+  }
+  const validacion = reaccionSchema.validate(req.body, {
+    abortEarly: false,
+    stripUnknown: true,
+  });
+  if (validacion.error) {
+    return responderDatosInvalidos(res, validacion.error);
+  }
+  const reaccion = await publicacionService.reaccionarPublicacion(
+    validacionId.value.id,
+    validacion.value.tipo,
+    req.usuario.id,
+  );
+  return res.status(200).json({ reaccion });
+}
+
+async function crearComentario(req, res) {
+  const validacionId = idPublicacionSchema.validate(req.params);
+  if (validacionId.error) {
+    return responderDatosInvalidos(res, validacionId.error);
+  }
+  const validacion = crearComentarioSchema.validate(req.body, {
+    abortEarly: false,
+    stripUnknown: true,
+  });
+  if (validacion.error) {
+    return responderDatosInvalidos(res, validacion.error);
+  }
+  const comentario = await publicacionService.crearComentarioPublicacion(
+    validacionId.value.id,
+    validacion.value,
+    req.usuario.id,
+  );
+  return res.status(201).json({ comentario });
+}
+
+async function editarComentario(req, res) {
+  const validacionIds = idsComentarioSchema.validate(req.params);
+  if (validacionIds.error) {
+    return responderDatosInvalidos(res, validacionIds.error);
+  }
+  const validacion = crearComentarioSchema.validate(req.body, {
+    abortEarly: false,
+    stripUnknown: true,
+  });
+  if (validacion.error) {
+    return responderDatosInvalidos(res, validacion.error);
+  }
+  const comentario = await publicacionService.editarComentarioPublicacion(
+    validacionIds.value.id,
+    validacionIds.value.comentarioId,
+    validacion.value,
+    req.usuario.id,
+  );
+  return res.status(200).json({ comentario });
+}
+
+async function darDeBajaComentario(req, res) {
+  const validacionIds = idsComentarioSchema.validate(req.params);
+  if (validacionIds.error) {
+    return responderDatosInvalidos(res, validacionIds.error);
+  }
+  await publicacionService.darDeBajaComentarioPublicacion(
+    validacionIds.value.id,
+    validacionIds.value.comentarioId,
+    req.usuario,
+  );
+  return res.status(204).send();
+}
+
+async function borrarComentarioPermanentemente(req, res) {
+  const validacionIds = idsComentarioSchema.validate(req.params);
+  if (validacionIds.error) {
+    return responderDatosInvalidos(res, validacionIds.error);
+  }
+  await publicacionService.borrarComentarioPermanentementePublicacion(
+    validacionIds.value.id,
+    validacionIds.value.comentarioId,
+  );
+  return res.status(204).send();
 }
 
 async function crearPublicacion(req, res) {
@@ -110,6 +232,13 @@ async function borrarPermanentementePublicacion(req, res) {
 module.exports = {
   listarDisciplinas,
   listarPublicaciones,
+  listarComentarios,
+  reaccionarComentario,
+  reaccionarPublicacion,
+  crearComentario,
+  editarComentario,
+  darDeBajaComentario,
+  borrarComentarioPermanentemente,
   crearPublicacion,
   editarPublicacion,
   darDeBajaPublicacion,
