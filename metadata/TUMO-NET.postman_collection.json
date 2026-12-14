@@ -300,7 +300,7 @@
 								}
 							}
 						},
-						"description": "Login con el superadmin (superadmin@tumo.world / superadmin1). La migración 008_superadmin.sql no crea el usuario: hay que tener ese usuario y asignarle el rol a mano con el UPDATE comentado en la migración."
+						"description": "Login con el superadmin (superadmin@tumo.world / superadmin1). La migración 018_superadmin.sql no crea el usuario: hay que tener ese usuario y asignarle el rol a mano con el UPDATE comentado en la migración."
 					},
 					"response": [],
 					"event": [
