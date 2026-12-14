@@ -5,6 +5,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY . .
+# La app corre como "node" y necesita escribir las imágenes que se suben
+RUN mkdir -p uploads/publicaciones && chown -R node:node uploads
 ENV PORT=3000
 EXPOSE 3000
 USER node
