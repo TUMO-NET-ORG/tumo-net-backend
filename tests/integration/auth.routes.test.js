@@ -282,7 +282,8 @@ describe('registro: POST /api/v1/usuarios/alta (CU05 2.a / 2.b)', () => {
   };
 
   test('400 si no elige un turno', async () => {
-    const { turnoId, ...sinTurno } = datos;
+    const sinTurno = { ...datos };
+    delete sinTurno.turnoId;
 
     const res = await request(app).post('/api/v1/usuarios/alta').send(sinTurno);
 
