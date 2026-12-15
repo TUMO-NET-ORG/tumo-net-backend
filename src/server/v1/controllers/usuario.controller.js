@@ -6,6 +6,7 @@ const {
   editarUsuarioSchema,
   idUsuarioSchema,
   listarUsuariosSchema,
+  exportarUsuariosSchema,
   cambiarEstadoSchema,
 } = require('../validators/usuario.validator');
 const {
@@ -14,6 +15,7 @@ const {
   editarUsuarioPorAdmin,
   obtenerUsuarioPorAdmin,
   listarUsuarios,
+  exportarUsuarios,
   listarCatalogosUsuario,
   solicitarCambioEmailPorAdmin,
   cambiarEstadoPorAdmin,
@@ -173,6 +175,23 @@ async function restablecerPasswordAdmin(req, res) {
   return res.status(200).json(resultado);
 }
 
+// GET /api/v1/usuarios/exportar: CSV con los mismos filtros que el listado.
+async function exportarUsuariosAdmin(req, res) {
+  const validacion = exportarUsuariosSchema.validate(req.query, {
+    abortEarly: false,
+  });
+
+  if (validacion.error) {
+    return responderDatosInvalidos(res, validacion.error);
+  }
+
+  const csv = await exportarUsuarios(validacion.value);
+  // Tiene datos personales: que no quede en cachés.
+  res.set('Cache-Control', 'no-store');
+  res.set('Content-Disposition', 'attachment; filename="usuarios.csv"');
+  return res.type('text/csv').send(csv);
+}
+
 module.exports = {
   cambiarEstadoAdmin,
   restablecerPasswordAdmin,
@@ -182,5 +201,6 @@ module.exports = {
   editarUsuarioAdmin,
   solicitarCambioEmailAdmin,
   listarUsuariosAdmin,
+  exportarUsuariosAdmin,
   listarCatalogosAdmin,
 };

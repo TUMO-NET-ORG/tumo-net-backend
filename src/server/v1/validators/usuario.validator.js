@@ -103,7 +103,7 @@ const idUsuarioSchema = Joi.number().integer().positive().required().messages({
 });
 
 // CU01 (flujo principal, paso 2): filtros y paginación del listado.
-const listarUsuariosSchema = Joi.object({
+const filtrosUsuarios = {
   busqueda: Joi.string().trim().max(100).allow(''),
   rol: Joi.string().trim().max(30).allow(''),
   estado: Joi.string().trim().max(30).allow(''),
@@ -116,6 +116,10 @@ const listarUsuariosSchema = Joi.object({
     .messages({ 'string.pattern.base': 'Los turnos tienen que ser ids separados por coma' })
     .custom((valor) => [...new Set(valor.split(',').map(Number))])
     .default([]),
+};
+
+const listarUsuariosSchema = Joi.object({
+  ...filtrosUsuarios,
   pagina: Joi.number().integer().min(1).default(1),
   tamanioPagina: Joi.number().integer().min(1).max(100).default(20),
 });
@@ -125,7 +129,11 @@ const cambiarEstadoSchema = Joi.object({
     .messages({ 'any.required': 'Indicá el estado' }),
 });
 
+// Exportación: los mismos filtros que el listado, sin paginación.
+const exportarUsuariosSchema = Joi.object(filtrosUsuarios);
+
 module.exports = {
+  exportarUsuariosSchema,
   cambiarEstadoSchema,
   listarUsuariosSchema,
   altaUsuarioSchema,

@@ -25,6 +25,14 @@ const consultaConteo = () => pool.query.mock.calls[0];
 const consultaListado = () => pool.query.mock.calls[1];
 
 describe('usuarioRepository.listar', () => {
+  test('no trae la cédula ni la fecha de nacimiento (datos personales)', async () => {
+    prepararRespuestas();
+
+    await listar();
+
+    expect(consultaListado()[0]).not.toMatch(/documento|fecha_nacimiento/);
+  });
+
   test('con turnos agrega la condición: al menos uno de esos turnos (CU18)', async () => {
     prepararRespuestas();
 
@@ -448,5 +456,19 @@ describe('usuarioRepository.crearPendientePorAdmin (alta con invitación)', () =
     expect(conexion.rollback).toHaveBeenCalled();
     expect(conexion.commit).not.toHaveBeenCalled();
     expect(conexion.release).toHaveBeenCalled();
+  });
+});
+
+describe('usuarioRepository.listarParaExportar', () => {
+  test('usa los filtros del listado, sin paginar y sin datos de más', async () => {
+    pool.query.mockResolvedValueOnce([[{ id: 1 }]]);
+
+    const usuarios = await usuarioRepository.listarParaExportar({ rol: 'tutor', turnos: [2] });
+
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).not.toMatch(/documento|fecha_nacimiento|LIMIT/);
+    expect(sql).toContain("e.codigo <> 'dado_de_baja'");
+    expect(params).toEqual(['tutor', [2]]);
+    expect(usuarios).toEqual([{ id: 1 }]);
   });
 });

@@ -1715,6 +1715,9 @@
 									"    pm.expect(u.estado).to.not.eql('dado_de_baja');",
 									"    pm.expect(u).to.not.have.property('passwordHash');",
 									"  });",
+									"});",
+									"pm.test('no incluye cédula ni fecha de nacimiento', function () {",
+									"  pm.response.json().usuarios.forEach((u) => pm.expect(u).to.not.have.any.keys('documento', 'fechaNacimiento'));",
 									"});"
 								]
 							}
@@ -2067,6 +2070,106 @@
 								"type": "text/javascript",
 								"exec": [
 									"pm.test('responde con 401', function () { pm.response.to.have.status(401); });"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "exportar usuarios a CSV (200)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/usuarios/exportar?rol=estudiante",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"usuarios",
+								"exportar"
+							],
+							"query": [
+								{
+									"key": "rol",
+									"value": "estudiante"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{admin_jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "CSV con los mismos filtros que el listado, sin cédula ni fecha de nacimiento. Solo administrador y superadmin; hasta 10 por hora por usuario."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 200', function () { pm.response.to.have.status(200); });",
+									"pm.test('devuelve un CSV', function () {",
+									"  pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv');",
+									"  pm.expect(pm.response.text()).to.include('\"Nombre\";\"Apellido\";\"Email\"');",
+									"});"
+								]
+							}
+						}
+					]
+				},
+				{
+					"name": "exportar usuarios - rol sin permiso (403)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{server}}/api/v1/usuarios/exportar?rol=estudiante",
+							"host": [
+								"{{server}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"usuarios",
+								"exportar"
+							],
+							"query": [
+								{
+									"key": "rol",
+									"value": "estudiante"
+								}
+							]
+						},
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{jwt_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"description": "Usa el token del login de auth (estudiante)."
+					},
+					"response": [],
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('responde con 403', function () { pm.response.to.have.status(403); });"
 								]
 							}
 						}

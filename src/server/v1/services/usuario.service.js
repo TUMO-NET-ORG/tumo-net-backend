@@ -7,6 +7,7 @@ const grupoRepository = require('../repositories/grupo.repository');
 const turnoRepository = require('../repositories/turno.repository');
 const { ROLES_RESPONSABLE } = require('./grupo.service');
 const { enviarCodigoVerificacion, enviarEnlaceAccion } = require('./mail.service');
+const { generarCsv } = require('../utils/csv');
 const {
   ROLES,
   ROLES_ADMINISTRADORES,
@@ -588,6 +589,27 @@ async function reenviarCodigoVerificacion(email) {
   }
 }
 
+// Columnas de la exportación: los datos mínimos, sin cédula ni fecha de nacimiento.
+const COLUMNAS_EXPORTACION = [
+  { titulo: 'Nombre', valor: (u) => u.nombre },
+  { titulo: 'Apellido', valor: (u) => u.apellido },
+  { titulo: 'Email', valor: (u) => u.email },
+  { titulo: 'Rol', valor: (u) => u.rol },
+  { titulo: 'Turno', valor: (u) => u.turnos.join(', ') },
+  { titulo: 'Estado', valor: (u) => u.estado },
+  { titulo: 'Fecha de alta', valor: (u) => u.fechaAlta },
+];
+
+// CSV con todos los usuarios que cumplen los filtros del listado.
+async function exportarUsuarios(filtros) {
+  const usuarios = await usuarioRepository.listarParaExportar(filtros);
+  const referencias = await turnoRepository.referenciasPorUsuario(usuarios.map((u) => u.id));
+  return generarCsv(
+    COLUMNAS_EXPORTACION,
+    usuarios.map((usuario) => ({ ...usuario, turnos: referencias[usuario.id] ?? [] })),
+  );
+}
+
 module.exports = {
   cambiarEstadoPorAdmin,
   crearUsuarioPorAdmin,
@@ -596,6 +618,7 @@ module.exports = {
   obtenerUsuarioPorAdmin,
   generarPasswordTemporal,
   listarUsuarios,
+  exportarUsuarios,
   listarCatalogosUsuario,
   solicitarCambioEmailPorAdmin,
   reenviarCodigoVerificacion,
