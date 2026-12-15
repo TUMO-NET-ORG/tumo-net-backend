@@ -1,3 +1,6 @@
+-- Antes se llamaba 008_superadmin.sql (número repetido con 008_publicaciones.sql).
+-- Si ya la ejecutaste con ese nombre, no hace falta volver a ejecutarla.
+--
 -- rol superadmin, por encima del administrador.
 -- Jerarquía: superadmin > administrador > staff > tutor > alumno.
 
