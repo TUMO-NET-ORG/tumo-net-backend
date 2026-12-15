@@ -469,16 +469,26 @@ describe('grupos de turno (CU18)', () => {
     ]);
   });
 
-  test('PUT /:id/responsables: un admin suma responsables extra y devuelve el grupo', async () => {
+  test('PUT /:id/responsables: el superadmin suma responsables extra y devuelve el grupo', async () => {
     const res = await request(app)
       .put(`${URL}/20/responsables`)
-      .set('Authorization', `Bearer ${sesion('administrador')}`)
+      .set('Authorization', `Bearer ${sesion('superadmin')}`)
       .send({ responsables: [2, 6] });
 
     expect(res.status).toBe(200);
     expect(res.body.grupo.tipo).toBe('turno');
     // El tutor es automático: solo se guarda el staff como extra.
     expect(grupoRepository.actualizarResponsablesDeTurno).toHaveBeenCalledWith(20, [6]);
+  });
+
+  test('PUT /:id/responsables: un administrador no puede cambiarlos (403)', async () => {
+    const res = await request(app)
+      .put(`${URL}/20/responsables`)
+      .set('Authorization', `Bearer ${sesion('administrador')}`)
+      .send({ responsables: [2, 6] });
+
+    expect(res.status).toBe(403);
+    expect(grupoRepository.actualizarResponsablesDeTurno).not.toHaveBeenCalled();
   });
 
   test('PUT /:id/responsables: un tutor no puede cambiarlos (403)', async () => {

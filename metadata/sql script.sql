@@ -149,6 +149,7 @@ create table turnos (
   nombre varchar(100) not null,
   creado_por int unsigned not null,
   fecha_creacion datetime not null default current_timestamp,
+  activo tinyint not null default 1, -- baja lógica (CU18)
   unique key uk_turno_referencia (referencia),
   constraint fk_turno_creado_por foreign key (creado_por) references usuarios (id)
 ) engine=innodb default charset=utf8mb4 collate=utf8mb4_unicode_ci;

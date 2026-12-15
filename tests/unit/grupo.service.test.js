@@ -442,6 +442,8 @@ describe('grupos de turno (CU18)', () => {
     { id: 9, rol: 'staff', estado: 'dado_de_baja' },
   ];
 
+  const SUPERADMIN = { id: 100, rol: 'superadmin' };
+
   beforeEach(() => {
     grupoRepository.buscarPorId.mockResolvedValue(GRUPO_TURNO);
     grupoRepository.buscarIntegrantes.mockResolvedValue([]);
@@ -467,8 +469,8 @@ describe('grupos de turno (CU18)', () => {
     expect(grupoRepository.actualizar).not.toHaveBeenCalled();
   });
 
-  test('un admin suma un staff como responsable extra (tutores y líderes son automáticos)', async () => {
-    const grupo = await editarResponsablesDeTurno(20, [2, 4, 6], ADMIN);
+  test('el superadmin suma un staff como responsable extra (tutores y líderes son automáticos)', async () => {
+    const grupo = await editarResponsablesDeTurno(20, [2, 4, 6], SUPERADMIN);
 
     // Solo se guardan los extras: tutores y líderes los maneja el sistema.
     expect(grupoRepository.actualizarResponsablesDeTurno).toHaveBeenCalledWith(20, [6]);
@@ -486,14 +488,14 @@ describe('grupos de turno (CU18)', () => {
     ['alguien dado de baja', 9],
     ['alguien que no existe', 99],
   ])('%s no puede ser responsable: 400 RESPONSABLE_INVALIDO', async (_caso, id) => {
-    await expect(editarResponsablesDeTurno(20, [2, id], ADMIN)).rejects.toMatchObject({
+    await expect(editarResponsablesDeTurno(20, [2, id], SUPERADMIN)).rejects.toMatchObject({
       statusCode: 400,
       code: 'RESPONSABLE_INVALIDO',
     });
     expect(grupoRepository.actualizarResponsablesDeTurno).not.toHaveBeenCalled();
   });
 
-  test.each([TUTOR, { id: 5, rol: 'staff' }])('un $rol no puede cambiar responsables de un grupo de turno: 403', async (usuario) => {
+  test.each([ADMIN, TUTOR, { id: 5, rol: 'staff' }])('un $rol no puede cambiar responsables de un grupo de turno: 403', async (usuario) => {
     grupoRepository.esResponsable.mockResolvedValue(true);
 
     await expect(editarResponsablesDeTurno(20, [2, 6], usuario)).rejects.toMatchObject({
@@ -515,7 +517,7 @@ describe('grupos de turno (CU18)', () => {
   test('si el grupo desapareció mientras se editaba: 404', async () => {
     grupoRepository.actualizarResponsablesDeTurno.mockResolvedValue(false);
 
-    await expect(editarResponsablesDeTurno(20, [2, 6], ADMIN)).rejects.toMatchObject({
+    await expect(editarResponsablesDeTurno(20, [2, 6], SUPERADMIN)).rejects.toMatchObject({
       statusCode: 404,
       code: 'GRUPO_NO_ENCONTRADO',
     });

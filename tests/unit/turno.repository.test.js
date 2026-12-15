@@ -81,3 +81,64 @@ describe('turnoRepository.listar', () => {
     expect(turnos).toEqual([{ id: 1, referencia: 'G1', nombre: 'Martes', cantidadEstudiantes: 12 }]);
   });
 });
+
+describe('turnoRepository.actualizar y darDeBaja (CU18)', () => {
+  function conexionFalsa() {
+    const conexion = {
+      beginTransaction: jest.fn(),
+      commit: jest.fn(),
+      rollback: jest.fn(),
+      release: jest.fn(),
+      execute: jest.fn().mockResolvedValue([{ affectedRows: 1 }]),
+    };
+    pool.getConnection.mockResolvedValue(conexion);
+    return conexion;
+  }
+
+  test('actualizar cambia el turno y renombra su grupo en la misma transacción', async () => {
+    const conexion = conexionFalsa();
+
+    await turnoRepository.actualizar(7, { referencia: 'G9', nombre: 'Lunes' });
+
+    expect(conexion.execute.mock.calls[0][1]).toEqual(['G9', 'Lunes', 7]);
+    expect(conexion.execute.mock.calls[1][1]).toEqual(['Turno G9 - Lunes', 7]);
+    expect(conexion.commit).toHaveBeenCalled();
+  });
+
+  test('darDeBaja sin integrantes da de baja el turno y su grupo', async () => {
+    const conexion = conexionFalsa();
+    conexion.execute
+      .mockResolvedValueOnce([[{ id: 7 }]]) // bloqueo del turno
+      .mockResolvedValueOnce([[{ integrantes: 0 }]]);
+
+    await expect(turnoRepository.darDeBaja(7)).resolves.toEqual({ ok: true });
+    expect(conexion.execute.mock.calls[2][0]).toContain('UPDATE turnos SET activo = 0');
+    expect(conexion.execute.mock.calls[3][0]).toContain('UPDATE grupos SET activo = 0');
+    expect(conexion.commit).toHaveBeenCalled();
+  });
+
+  test('darDeBaja con integrantes no cambia nada', async () => {
+    const conexion = conexionFalsa();
+    conexion.execute.mockResolvedValueOnce([[{ id: 7 }]]).mockResolvedValueOnce([[{ integrantes: '2' }]]);
+
+    await expect(turnoRepository.darDeBaja(7)).resolves.toEqual({ integrantes: 2 });
+    expect(conexion.rollback).toHaveBeenCalled();
+    expect(conexion.commit).not.toHaveBeenCalled();
+  });
+
+  test('darDeBaja de un turno inexistente devuelve null', async () => {
+    const conexion = conexionFalsa();
+    conexion.execute.mockResolvedValueOnce([[]]);
+
+    await expect(turnoRepository.darDeBaja(7)).resolves.toBeNull();
+  });
+
+  test('el listado solo trae turnos activos, con el id de su grupo (para ver los integrantes)', async () => {
+    pool.execute.mockResolvedValue([[]]);
+
+    await turnoRepository.listar();
+
+    expect(pool.execute.mock.calls[0][0]).toContain('t.activo = 1');
+    expect(pool.execute.mock.calls[0][0]).toContain('AS grupoId');
+  });
+});
