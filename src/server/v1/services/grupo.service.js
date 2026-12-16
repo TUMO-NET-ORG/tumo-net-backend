@@ -140,9 +140,9 @@ async function listarGrupos({ pagina, limite, buscar, tipo }, usuarioActual) {
     offset: (pagina - 1) * limite, // página 1 -> salta 0, página 2 -> salta 20, etc.
   });
 
-  // Para que la pantalla muestre Editar/Eliminar solo donde se puede: admin y
-  // superadmin en todos; el resto, en los personalizados donde es responsable
-  // (los de turno solo los edita un admin).
+  // Para que la pantalla muestre Editar/Eliminar solo donde se puede:
+  //  - personalizados: admin y superadmin en todos; el resto, donde es responsable;
+  //  - de turno: solo el superadmin (sus responsables extra).
   const esAdministrador = ROLES_ADMINISTRADORES.includes(usuarioActual.rol);
   const propios = esAdministrador
     ? null
@@ -151,7 +151,9 @@ async function listarGrupos({ pagina, limite, buscar, tipo }, usuarioActual) {
   return {
     grupos: grupos.map((grupo) => ({
       ...grupo,
-      puedeGestionar: esAdministrador || (grupo.tipo !== 'turno' && propios.has(grupo.id)),
+      puedeGestionar: grupo.tipo === 'turno'
+        ? usuarioActual.rol === 'superadmin'
+        : esAdministrador || propios.has(grupo.id),
     })),
     paginacion: {
       pagina,
@@ -193,8 +195,10 @@ async function listarPersonasDelGrupo(grupoId, { pagina, limite, buscar }, usuar
     offset: (pagina - 1) * limite,
   });
 
-  const puedeGestionar = ROLES_ADMINISTRADORES.includes(usuarioActual.rol)
-    || (grupo.tipo !== 'turno' && await grupoRepository.esResponsable(grupoId, usuarioActual.id));
+  const puedeGestionar = grupo.tipo === 'turno'
+    ? usuarioActual.rol === 'superadmin'
+    : ROLES_ADMINISTRADORES.includes(usuarioActual.rol)
+      || await grupoRepository.esResponsable(grupoId, usuarioActual.id);
 
   // Un estudiante ve a sus compañeros, pero no sus emails.
   const visibles = ROLES_TRABAJADORES.includes(usuarioActual.rol)
@@ -321,28 +325,10 @@ async function borrarGrupo(grupoId, usuarioActual) {
 
 // RESPONSABLES DE UN GRUPO DE TURNO (CU18)
 
-/* En un grupo de turno solo se cambian los responsables, y solo un administrador.
- Los tutores y líderes de taller son responsables automáticos; el administrador
- puede sumar otros trabajadores como responsables extra. */
-async function editarResponsablesDeTurno(grupoId, responsables, usuarioActual) {
-  const grupo = await obtenerGrupoOFallar(grupoId);
-  if (grupo.tipo !== 'turno') {
-    throw new AppError(
-      400,
-      'Solo en los grupos de turno se editan únicamente los responsables',
-      'NO_ES_GRUPO_DE_TURNO',
-    );
-  }
-  if (!ROLES_ADMINISTRADORES.includes(usuarioActual.rol)) {
-    throw new AppError(
-      403,
-      'Solo un administrador puede cambiar los responsables de un grupo de turno',
-      'SIN_PERMISO_GRUPO',
-    );
-  }
-
-  // Tutores y líderes de taller son responsables automáticos (no se tocan acá).
-  // El resto de la lista son los extras: tienen que ser trabajadores activos.
+/* Responsables de un grupo de turno: los tutores y líderes de taller son automáticos;
+ el resto de la lista son los extras, que tienen que ser trabajadores activos.
+ Devuelve los ids de los extras (lo que se guarda). */
+async function validarResponsablesDeTurno(responsables) {
   const usuarios = await grupoRepository.buscarUsuariosConRol(responsables);
   const porId = new Map(usuarios.map((u) => [u.id, u]));
   const noPermitidos = responsables.filter((id) => {
@@ -356,10 +342,29 @@ async function editarResponsablesDeTurno(grupoId, responsables, usuarioActual) {
       'RESPONSABLE_INVALIDO',
     );
   }
-  const extras = responsables.filter(
-    (id) => !ROLES_RESPONSABLES_DE_TURNO.includes(porId.get(id).rol),
-  );
+  return responsables.filter((id) => !ROLES_RESPONSABLES_DE_TURNO.includes(porId.get(id).rol));
+}
 
+/* En un grupo de turno solo se cambian los responsables extra, y solo el superadmin
+ (es parte de la gestión de turnos, CU18). */
+async function editarResponsablesDeTurno(grupoId, responsables, usuarioActual) {
+  const grupo = await obtenerGrupoOFallar(grupoId);
+  if (grupo.tipo !== 'turno') {
+    throw new AppError(
+      400,
+      'Solo en los grupos de turno se editan únicamente los responsables',
+      'NO_ES_GRUPO_DE_TURNO',
+    );
+  }
+  if (usuarioActual.rol !== 'superadmin') {
+    throw new AppError(
+      403,
+      'Solo el superadmin puede cambiar los responsables de un grupo de turno',
+      'SIN_PERMISO_GRUPO',
+    );
+  }
+
+  const extras = await validarResponsablesDeTurno(responsables);
   const actualizado = await grupoRepository.actualizarResponsablesDeTurno(grupoId, extras);
   if (!actualizado) {
     throw new AppError(404, 'El grupo no existe', 'GRUPO_NO_ENCONTRADO');
@@ -370,6 +375,7 @@ async function editarResponsablesDeTurno(grupoId, responsables, usuarioActual) {
 
 module.exports = {
   ROLES_RESPONSABLE,
+  validarResponsablesDeTurno,
   listarPersonasDelGrupo,
   editarResponsablesDeTurno,
   listarGrupos,

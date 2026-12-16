@@ -1,4 +1,5 @@
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const {
   crearUsuario,
   crearUsuarioAdmin,
@@ -6,15 +7,29 @@ const {
   editarUsuarioAdmin,
   solicitarCambioEmailAdmin,
   listarUsuariosAdmin,
+  exportarUsuariosAdmin,
   cambiarEstadoAdmin,
   restablecerPasswordAdmin,
   listarCatalogosAdmin,
 } = require('../controllers/usuario.controller');
 const { autenticar } = require('../middleware/auth.middleware');
 const { requerirRol } = require('../middleware/rol.middleware');
-const { ROLES_TRABAJADORES } = require('../utils/roles');
+const { ROLES_TRABAJADORES, ROLES_ADMINISTRADORES } = require('../utils/roles');
 
 const router = express.Router();
+
+// Cada exportación saca datos personales del sistema: hasta 10 por hora por usuario.
+const exportacionLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  keyGenerator: (req) => String(req.usuario.id),
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    error: 'DEMASIADAS_SOLICITUDES',
+    mensaje: 'Llegaste al máximo de exportaciones por hora. Intentá nuevamente más tarde.',
+  },
+});
 
 // Autorregistro público (CU19). Siempre crea estudiantes.
 router.post('/alta', crearUsuario);
@@ -26,6 +41,15 @@ router.post('/alta', crearUsuario);
 
 // CU01 (flujo principal, paso 2): listado para el administrador (RNF12).
 router.get('/', autenticar, requerirRol(...ROLES_TRABAJADORES), listarUsuariosAdmin);
+
+// Exportación a CSV (solo administradores). Va antes de /:id.
+router.get(
+  '/exportar',
+  autenticar,
+  requerirRol(...ROLES_ADMINISTRADORES),
+  exportacionLimiter,
+  exportarUsuariosAdmin,
+);
 
 router.get('/catalogos', autenticar, requerirRol(...ROLES_TRABAJADORES), listarCatalogosAdmin);
 

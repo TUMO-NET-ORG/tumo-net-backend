@@ -1,12 +1,12 @@
 const pool = require('../../../config/db');
 const grupoRepository = require('./grupo.repository');
 
-const COLUMNAS = 'id, referencia, nombre, fecha_creacion AS fechaCreacion';
-
-// Incluye cuántos estudiantes tiene cada turno (sin contar a los dados de baja).
+// Turnos activos. Incluye cuántos estudiantes tiene cada uno (sin contar a los
+// dados de baja) y el id de su grupo de turno.
 async function listar() {
   const [turnos] = await pool.execute(
     `SELECT t.id, t.referencia, t.nombre, t.fecha_creacion AS fechaCreacion,
+            (SELECT g.id FROM grupos g WHERE g.turno_id = t.id) AS grupoId,
             (SELECT COUNT(*)
                FROM usuario_turnos ut
                JOIN usuarios u ON u.id = ut.usuario_id
@@ -15,14 +15,19 @@ async function listar() {
               WHERE ut.turno_id = t.id AND r.codigo = 'estudiante'
                 AND e.codigo <> 'dado_de_baja') AS cantidadEstudiantes
        FROM turnos t
+      WHERE t.activo = 1
       ORDER BY t.referencia`,
   );
   return turnos.map((turno) => ({ ...turno, cantidadEstudiantes: Number(turno.cantidadEstudiantes) }));
 }
 
+// Turno activo con el id de su grupo de turno, o undefined.
 async function buscarPorId(id) {
   const [filas] = await pool.execute(
-    `SELECT ${COLUMNAS} FROM turnos WHERE id = ?`,
+    `SELECT t.id, t.referencia, t.nombre, t.fecha_creacion AS fechaCreacion,
+            (SELECT g.id FROM grupos g WHERE g.turno_id = t.id) AS grupoId
+       FROM turnos t
+      WHERE t.id = ? AND t.activo = 1`,
     [id],
   );
   return filas[0];
@@ -59,11 +64,77 @@ async function crear({ referencia, nombre, creadoPor }) {
   }
 }
 
-// De los ids indicados, devuelve los que existen.
+/* Cambia la referencia y el nombre del turno y renombra su grupo ("Turno G1 - nombre")
+ en UNA transacción. Si la referencia o el nombre del grupo ya existen, MySQL tira
+ ER_DUP_ENTRY (uk_turno_referencia / uk_grupo_nombre). */
+async function actualizar(id, { referencia, nombre }) {
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+    await conexion.execute(
+      'UPDATE turnos SET referencia = ?, nombre = ? WHERE id = ? AND activo = 1',
+      [referencia, nombre, id],
+    );
+    await conexion.execute(
+      "UPDATE grupos SET nombre = ? WHERE turno_id = ? AND tipo = 'turno'",
+      [nombreGrupoDeTurno({ referencia, nombre }), id],
+    );
+    await conexion.commit();
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
+}
+
+/* Baja lógica del turno y de su grupo, solo si el grupo no tiene integrantes
+ (estudiantes). Devuelve { ok: true }, { integrantes: n } si tiene, o null si el
+ turno no existe o ya estaba dado de baja. */
+async function darDeBaja(id) {
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+
+    // Bloquea el turno: si al mismo tiempo se le asigna a alguien, espera.
+    const [turnos] = await conexion.execute(
+      'SELECT id FROM turnos WHERE id = ? AND activo = 1 FOR UPDATE',
+      [id],
+    );
+    if (turnos.length === 0) {
+      await conexion.rollback();
+      return null;
+    }
+
+    const [[{ integrantes }]] = await conexion.execute(
+      `SELECT COUNT(*) AS integrantes
+         FROM grupo_integrantes gi
+         JOIN grupos g ON g.id = gi.grupo_id
+        WHERE g.turno_id = ? AND gi.es_responsable = 0`,
+      [id],
+    );
+    if (Number(integrantes) > 0) {
+      await conexion.rollback();
+      return { integrantes: Number(integrantes) };
+    }
+
+    await conexion.execute('UPDATE turnos SET activo = 0 WHERE id = ?', [id]);
+    await conexion.execute("UPDATE grupos SET activo = 0 WHERE turno_id = ? AND tipo = 'turno'", [id]);
+    await conexion.commit();
+    return { ok: true };
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
+}
+
+// De los ids indicados, devuelve los que existen (y están activos).
 async function buscarIdsExistentes(ids) {
   if (ids.length === 0) return [];
   // pool.query (y no execute) porque query expande el array en "IN (?)"
-  const [filas] = await pool.query('SELECT id FROM turnos WHERE id IN (?)', [ids]);
+  const [filas] = await pool.query('SELECT id FROM turnos WHERE id IN (?) AND activo = 1', [ids]);
   return filas.map((fila) => fila.id);
 }
 
@@ -73,7 +144,7 @@ async function listarDeUsuario(usuarioId) {
     `SELECT t.id, t.referencia, t.nombre
        FROM usuario_turnos ut
        JOIN turnos t ON t.id = ut.turno_id
-      WHERE ut.usuario_id = ?
+      WHERE ut.usuario_id = ? AND t.activo = 1
       ORDER BY t.referencia`,
     [usuarioId],
   );
@@ -89,7 +160,7 @@ async function referenciasPorUsuario(usuarioIds) {
     `SELECT ut.usuario_id AS usuarioId, t.referencia
        FROM usuario_turnos ut
        JOIN turnos t ON t.id = ut.turno_id
-      WHERE ut.usuario_id IN (?)
+      WHERE ut.usuario_id IN (?) AND t.activo = 1
       ORDER BY t.referencia`,
     [usuarioIds],
   );
@@ -125,6 +196,8 @@ async function reemplazarDeUsuario(conexion, usuarioId, turnoIds) {
 
 module.exports = {
   nombreGrupoDeTurno,
+  actualizar,
+  darDeBaja,
   listar,
   buscarPorId,
   crear,

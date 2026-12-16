@@ -14,6 +14,14 @@ const COLUMNAS_PUBLICAS = `
        u.fecha_aceptacion_terminos AS fechaAceptacionTerminos,
        u.version_terminos AS versionTerminos`;
 
+// Datos del listado: solo lo que muestran las pantallas. La cédula y la fecha de
+// nacimiento quedan afuera a propósito (protección de datos personales).
+const COLUMNAS_LISTADO = `
+       u.id, u.nombre, u.apellido, u.email,
+       r.codigo AS rol,
+       e.codigo AS estado,
+       u.fecha_alta AS fechaAlta`;
+
 const FROM_USUARIOS = `
      FROM usuarios u
      INNER JOIN roles r ON r.id = u.id_rol
@@ -235,9 +243,9 @@ function escaparLike(texto) {
   return texto.replace(/[\\%_]/g, (caracter) => `\\${caracter}`);
 }
 
-// CU01 (flujo principal, paso 2): listado paginado con búsqueda y filtros.
+// Filtros del listado y de la exportación.
 // Sin filtro de estado se excluyen los usuarios dados de baja (baja lógica).
-async function listar({ busqueda, rol, estado, turnos = [], limite, offset }) {
+function armarFiltros({ busqueda, rol, estado, turnos = [] }) {
   const condiciones = [];
   const parametros = [];
 
@@ -271,7 +279,12 @@ async function listar({ busqueda, rol, estado, turnos = [], limite, offset }) {
     parametros.push(turnos);
   }
 
-  const where = `WHERE ${condiciones.join(' AND ')}`;
+  return { where: `WHERE ${condiciones.join(' AND ')}`, parametros };
+}
+
+// CU01 (flujo principal, paso 2): listado paginado con búsqueda y filtros.
+async function listar({ limite, offset, ...filtros }) {
+  const { where, parametros } = armarFiltros(filtros);
 
   const [conteo] = await pool.query(
     `SELECT COUNT(*) AS total ${FROM_USUARIOS} ${where}`,
@@ -281,7 +294,7 @@ async function listar({ busqueda, rol, estado, turnos = [], limite, offset }) {
   // pool.query (y no execute) por el problema de mysql2 con LIMIT ? en
   // sentencias preparadas. limite y offset llegan validados como enteros.
   const [usuarios] = await pool.query(
-    `SELECT ${COLUMNAS_PUBLICAS} ${FROM_USUARIOS}
+    `SELECT ${COLUMNAS_LISTADO} ${FROM_USUARIOS}
      ${where}
      ORDER BY u.apellido, u.nombre, u.id
      LIMIT ? OFFSET ?`,
@@ -289,6 +302,20 @@ async function listar({ busqueda, rol, estado, turnos = [], limite, offset }) {
   );
 
   return { usuarios, total: Number(conteo[0].total) };
+}
+
+// Todos los usuarios que cumplen los filtros, con los datos mínimos para exportar.
+async function listarParaExportar(filtros) {
+  const { where, parametros } = armarFiltros(filtros);
+  const [usuarios] = await pool.query(
+    `SELECT u.id, u.nombre, u.apellido, u.email,
+            r.nombre AS rol, e.nombre AS estado,
+            DATE_FORMAT(u.fecha_alta, '%d/%m/%Y') AS fechaAlta ${FROM_USUARIOS}
+     ${where}
+     ORDER BY u.apellido, u.nombre, u.id`,
+    parametros,
+  );
+  return usuarios;
 }
 
 async function buscarIdEstadoPorCodigo(codigo) {
@@ -416,6 +443,7 @@ module.exports = {
   buscarIdEstadoPorCodigo,
   listarCatalogosUsuario,
   listar,
+  listarParaExportar,
   buscarIdsPorCodigo,
   buscarPorId,
   crear,
