@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 const AppError = require('../errors/AppError');
 const { DURACION_INVITACION_HORAS } = require('../utils/invitacion');
+const { armarMail } = require('../utils/plantillaMail');
 
 let transporter;
 
@@ -21,7 +22,6 @@ function obtenerTransporter() {
   );
 
   if (missingConfig.length > 0) {
-
     throw new AppError(
       500,
       'La configuración SMTP está incompleta',
@@ -42,19 +42,38 @@ function obtenerTransporter() {
   return transporter;
 }
 
+// Mismo valor que DURACION_CODIGO_MINUTOS en usuario.service.js (código de
+// verificación y enlace de cambio de mail).
+const DURACION_CODIGO_MINUTOS = 15;
+
+function frontendUrl() {
+  return process.env.FRONTEND_URL || 'http://localhost:5173';
+}
+
+async function enviar(email, asunto, contenido) {
+  const { html, text } = armarMail(contenido);
+  await obtenerTransporter().sendMail({
+    from: process.env.SMTP_FROM,
+    to: email,
+    subject: asunto,
+    text,
+    html,
+  });
+}
+
 async function enviarCodigoVerificacion(email, codigo) {
   try {
-    await obtenerTransporter().sendMail({
-      from: process.env.SMTP_FROM,
-      to: email,
-      subject: 'Verificá tu cuenta TUMO',
-      text: [
-        'Tu código de verificación es:',
-        '',
-        codigo,
-        '',
-        'El código vence en 15 minutos.',
-      ].join('\n'),
+    await enviar(email, 'Tu código para activar tu cuenta de TUMO NET', {
+      titulo: 'Activá tu cuenta',
+      parrafos: [
+        'Gracias por registrarte en TUMO NET, la red social de la comunidad de TUMO Uruguay.',
+        'Para activar tu cuenta, ingresá este código en la pantalla de verificación:',
+      ],
+      codigo,
+      notas: [
+        `El código vence en ${DURACION_CODIGO_MINUTOS} minutos. Si venció, podés pedir uno nuevo desde esa misma pantalla.`,
+        'Si no te registraste en TUMO NET, podés ignorar este mail.',
+      ],
     });
   } catch (error) {
     if (error instanceof AppError) {
@@ -72,41 +91,20 @@ async function enviarCodigoVerificacion(email, codigo) {
 
 async function enviarEnlaceRecuperacion(email, token) {
   try {
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
     const duracionToken = process.env.RECOVERY_TOKEN_EXPIRES_MINUTES || 15;
-    const enlace = `${frontendUrl}/recuperar-contrasena#token=${encodeURIComponent(token)}`;
-    const textoPlano = [
-      'Solicitaste recuperar tu contraseña de TUMO.',
-      '',
-      'Abrí el botón "Restablecer contraseña" de este email para elegir una nueva contraseña.',
-      '',
-      `El botón vence en ${duracionToken} minutos y solo puede utilizarse una vez.`,
-      '',
-      'Si tu cliente de correo no muestra botones, abrí este email en un cliente compatible con HTML.',
-    ].join('\n');
-    const html = `
-      <div style="font-family:Arial,sans-serif;line-height:1.5;color:#1f2937">
-        <h2>Recuperá tu contraseña</h2>
-        <p>Solicitaste restablecer la contraseña de tu cuenta TUMO.</p>
-        <p>
-          <a
-            href="${enlace}"
-            style="display:inline-block;padding:12px 20px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:6px"
-          >
-            Restablecer contraseña
-          </a>
-        </p>
-        <p>El botón vence en ${duracionToken} minutos y solo puede utilizarse una vez.</p>
-        <p>Si no solicitaste este cambio, podés ignorar este email.</p>
-      </div>
-    `;
+    const enlace = `${frontendUrl()}/recuperar-contrasena#token=${encodeURIComponent(token)}`;
 
-    await obtenerTransporter().sendMail({
-      from: process.env.SMTP_FROM,
-      to: email,
-      subject: 'Recuperá tu contraseña de TUMO',
-      text: textoPlano,
-      html,
+    await enviar(email, 'Restablecé tu contraseña de TUMO NET', {
+      titulo: 'Restablecé tu contraseña',
+      parrafos: [
+        'Recibimos un pedido para restablecer la contraseña de tu cuenta de TUMO NET.',
+        'Para elegir una nueva, usá el botón de abajo.',
+      ],
+      boton: { texto: 'Restablecer contraseña', enlace },
+      notas: [
+        `El enlace vence en ${duracionToken} minutos y se puede usar una sola vez.`,
+        'Si no lo pediste, podés ignorar este mail: tu contraseña sigue siendo la misma.',
+      ],
     });
   } catch (error) {
     if (error instanceof AppError) {
@@ -122,41 +120,48 @@ async function enviarEnlaceRecuperacion(email, token) {
   }
 }
 
+function contenidoInvitacion(enlace) {
+  return {
+    asunto: 'Te damos la bienvenida a TUMO NET: activá tu cuenta',
+    titulo: 'Te damos la bienvenida a TUMO NET',
+    parrafos: [
+      'Se creó una cuenta para vos en TUMO NET, la red social de la comunidad de TUMO Uruguay.',
+      'Para empezar a usarla, activala con el botón de abajo. Vas a poder aceptar los términos y condiciones y elegir tu contraseña.',
+    ],
+    boton: { texto: 'Activar mi cuenta', enlace },
+    notas: [
+      `El enlace vence en ${DURACION_INVITACION_HORAS} horas. Si venció, podés pedir uno nuevo desde «Olvidé mi contraseña» en la pantalla de ingreso.`,
+      'Si no esperabas este mail, podés ignorarlo.',
+    ],
+  };
+}
+
+function contenidoCambioEmail(enlace) {
+  return {
+    asunto: 'Confirmá tu nuevo mail en TUMO NET',
+    titulo: 'Confirmá tu nuevo mail',
+    parrafos: [
+      'Se pidió cambiar el mail de tu cuenta de TUMO NET por esta dirección.',
+      'Para confirmarlo, usá el botón de abajo.',
+    ],
+    boton: { texto: 'Confirmar mi mail', enlace },
+    notas: [
+      `El enlace vence en ${DURACION_CODIGO_MINUTOS} minutos. Hasta que lo confirmes, tu cuenta sigue usando el mail anterior.`,
+      'Si no esperabas este cambio, podés ignorar este mail.',
+    ],
+  };
+}
+
 async function enviarEnlaceAccion(email, token, tipo) {
   try {
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
-    const enlace = `${frontendUrl}/${tipo === 'invitacion' ? 'establecer-contrasena' : 'verificar-email'}#token=${encodeURIComponent(token)}`;
     const esInvitacion = tipo === 'invitacion';
-    const asunto = esInvitacion
-      ? 'Activá tu cuenta de TUMO'
-      : 'Confirmá el cambio de mail de TUMO';
-    const mensajeHtml = esInvitacion
-      ? `Se creó una cuenta de TUMO para vos. Usá el botón para verificar tu email, aceptar los términos y definir tu contraseña. El botón vence en ${DURACION_INVITACION_HORAS} horas; si venció, pedí uno nuevo desde "Olvidé mi contraseña".`
-      : 'Solicitaste cambiar tu email de TUMO. Usá el botón para confirmar la nueva dirección.';
-    const botonHtml = esInvitacion
-      ? `
-          <a
-            href="${enlace}"
-            style="display:inline-block;padding:12px 20px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:6px"
-          >
-            Activar cuenta
-          </a>
-        `
-      : `
-          <a
-            href="${enlace}"
-            style="display:inline-block;padding:12px 20px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:6px"
-          >
-            Confirmar cambio de mail
-          </a>
-        `;
+    const ruta = esInvitacion ? 'establecer-contrasena' : 'verificar-email';
+    const enlace = `${frontendUrl()}/${ruta}#token=${encodeURIComponent(token)}`;
+    const { asunto, ...contenido } = esInvitacion
+      ? contenidoInvitacion(enlace)
+      : contenidoCambioEmail(enlace);
 
-    await obtenerTransporter().sendMail({
-      from: process.env.SMTP_FROM,
-      to: email,
-      subject: asunto,
-      html: `<p>${mensajeHtml}</p><p>${botonHtml}</p>`,
-    });
+    await enviar(email, asunto, contenido);
   } catch (error) {
     if (error instanceof AppError) {
       throw error;
