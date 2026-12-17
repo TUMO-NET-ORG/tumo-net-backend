@@ -24,9 +24,15 @@ const {
   darDeBajaPublicacion,
   borrarPermanentementePublicacion,
   verificarSinPalabrasInapropiadas,
+  obtenerImagenPublicacion,
 } = require('../../src/server/v1/services/publicacion.service');
 
 const DATOS = { texto: 'Hoy aprendimos robótica', enlace_url: '', disciplina_id: 1 };
+
+beforeEach(() => {
+  publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 1 });
+  publicacionRepository.puedeAccederGrupo.mockResolvedValue(true);
+});
 
 describe('crearPublicacion', () => {
   beforeEach(() => {
@@ -76,6 +82,15 @@ describe('crearPublicacion', () => {
     await expect(crearPublicacion(DATOS, 5, [])).rejects.toMatchObject({
       code: 'DISCIPLINA_NO_ENCONTRADA',
     });
+  });
+
+  test('no crea una publicación de grupo si el autor no es integrante', async () => {
+    publicacionRepository.puedeAccederGrupo.mockResolvedValue(false);
+
+    await expect(
+      crearPublicacion({ ...DATOS, grupo_id: 12 }, 5, []),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO_GRUPO' });
+    expect(publicacionRepository.crear).not.toHaveBeenCalled();
   });
 });
 
@@ -181,6 +196,21 @@ describe('gestión de publicaciones', () => {
     });
   });
 
+  test('rechaza el feed si el usuario no pertenece al grupo', async () => {
+    publicacionRepository.puedeAccederGrupo.mockResolvedValue(false);
+
+    await expect(
+      listarPublicaciones(
+        { pagina: 1, limite: 20, estado: 'activas', grupo_id: 12 },
+        { id: 17, rol: 'estudiante' },
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'SIN_PERMISO_GRUPO',
+    });
+    expect(publicacionRepository.listar).not.toHaveBeenCalled();
+  });
+
   test('guarda o quita la reacción elegida para esa publicación', async () => {
     publicacionRepository.reaccionar.mockResolvedValue({ tipo: 'celebrar' });
 
@@ -192,6 +222,16 @@ describe('gestión de publicaciones', () => {
       usuarioId: 17,
       tipo: 'celebrar',
     });
+  });
+
+  test('impide reaccionar a una publicación de un grupo ajeno', async () => {
+    publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+
+    await expect(reaccionarPublicacion(42, 'celebrar', 17)).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'SIN_PERMISO_GRUPO',
+    });
+    expect(publicacionRepository.reaccionar).not.toHaveBeenCalled();
   });
 
   test('quitar la reacción propia devuelve null si la publicación sigue activa', async () => {
@@ -229,7 +269,9 @@ describe('gestión de publicaciones', () => {
   test('borra definitivamente la publicación y sus imágenes asociadas', async () => {
     publicacionRepository.borrarPermanentemente.mockResolvedValue(['imagen-1.jpg']);
 
-    await expect(borrarPermanentementePublicacion(42)).resolves.toEqual({
+    await expect(
+      borrarPermanentementePublicacion(42, { id: 9, rol: 'administrador' }),
+    ).resolves.toEqual({
       archivosNoEliminados: [],
     });
 
@@ -239,14 +281,48 @@ describe('gestión de publicaciones', () => {
     );
   });
 
-  test('no borra definitivamente publicaciones que no estén dadas de baja', async () => {
+  test('detecta publicaciones inexistentes al intentar borrarlas permanentemente', async () => {
     publicacionRepository.borrarPermanentemente.mockResolvedValue(null);
 
-    await expect(borrarPermanentementePublicacion(42)).rejects.toMatchObject({
+    await expect(
+      borrarPermanentementePublicacion(42, { id: 9, rol: 'superadmin' }),
+    ).rejects.toMatchObject({
       statusCode: 404,
       code: 'PUBLICACION_NO_ENCONTRADA',
     });
     expect(fs.promises.unlink).not.toHaveBeenCalled();
+  });
+
+  test('permite a un administrador borrar publicaciones de grupos ajenos', async () => {
+    publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+    publicacionRepository.borrarPermanentemente.mockResolvedValue([]);
+
+    await expect(
+      borrarPermanentementePublicacion(42, { id: 9, rol: 'administrador' }),
+    ).resolves.toEqual({ archivosNoEliminados: [] });
+    expect(publicacionRepository.verificarAccesoPublicacion).not.toHaveBeenCalled();
+  });
+
+  test('no permite a otros usuarios borrar publicaciones de grupos ajenos', async () => {
+    publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+
+    await expect(
+      borrarPermanentementePublicacion(42, { id: 9, rol: 'estudiante' }),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO_GRUPO' });
+    expect(publicacionRepository.borrarPermanentemente).not.toHaveBeenCalled();
+  });
+
+  test('solo permite descargar imágenes a integrantes del grupo', async () => {
+    publicacionRepository.buscarImagenPorNombre.mockResolvedValue({
+      nombre_archivo: 'imagen.png',
+      publicacion_id: 42,
+      activo: 1,
+    });
+    publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+
+    await expect(
+      obtenerImagenPublicacion('imagen.png', { id: 17, rol: 'estudiante' }),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO_GRUPO' });
   });
 });
 
@@ -278,6 +354,15 @@ describe('comentarios de publicaciones', () => {
       listarComentariosPublicacion(42, { id: 17, rol: 'estudiante' }),
     ).resolves.toEqual(comentarios);
     expect(publicacionRepository.listarComentarios).toHaveBeenCalledWith(42, 17, false);
+  });
+
+  test('no permite leer comentarios de una publicación de otro grupo', async () => {
+    publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+
+    await expect(
+      listarComentariosPublicacion(42, { id: 17, rol: 'estudiante' }),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO_GRUPO' });
+    expect(publicacionRepository.listarComentarios).not.toHaveBeenCalled();
   });
 
   test.each(['administrador', 'superadmin'])(
@@ -445,11 +530,27 @@ describe('comentarios de publicaciones', () => {
 
   test('permite borrar permanentemente un comentario y detecta si no existe', async () => {
     publicacionRepository.borrarComentarioPermanentemente.mockResolvedValue(true);
-    await expect(borrarComentarioPermanentementePublicacion(42, 9)).resolves.toBeUndefined();
+    await expect(
+      borrarComentarioPermanentementePublicacion(42, 9, { id: 17, rol: 'administrador' }),
+    ).resolves.toBeUndefined();
 
     publicacionRepository.borrarComentarioPermanentemente.mockResolvedValue(false);
-    await expect(borrarComentarioPermanentementePublicacion(42, 9)).rejects.toMatchObject({
-      code: 'COMENTARIO_NO_ENCONTRADO',
-    });
+    await expect(
+      borrarComentarioPermanentementePublicacion(42, 9, { id: 17, rol: 'superadmin' }),
+    ).rejects.toMatchObject({ code: 'COMENTARIO_NO_ENCONTRADO' });
+  });
+
+  test('permite a un administrador borrar comentarios de grupos ajenos', async () => {
+    publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+    publicacionRepository.borrarComentarioPermanentemente.mockResolvedValue(true);
+
+    await expect(
+      borrarComentarioPermanentementePublicacion(
+        42,
+        9,
+        { id: 17, rol: 'administrador' },
+      ),
+    ).resolves.toBeUndefined();
+    expect(publicacionRepository.verificarAccesoPublicacion).not.toHaveBeenCalled();
   });
 });

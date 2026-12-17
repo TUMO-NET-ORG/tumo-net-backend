@@ -262,6 +262,7 @@ describe('POST /api/v1/publicaciones con palabras inapropiadas', () => {
 
   test('al editar una publicación propia agregando una palabra inapropiada responde 400', async () => {
     // auth() inicia sesión con el usuario 1, que es el dueño de la publicación
+    publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 1 });
     publicacionRepository.buscarParaGestionar.mockResolvedValue({
       usuario_id: 1,
       activo: 1,

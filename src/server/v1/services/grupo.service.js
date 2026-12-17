@@ -164,6 +164,10 @@ async function listarGrupos({ pagina, limite, buscar, tipo }, usuarioActual) {
   };
 }
 
+async function listarMisGrupos(usuarioId) {
+  return grupoRepository.listarMios(usuarioId);
+}
+
 // DETALLE
 
 async function armarDetalle(grupo) {
@@ -379,6 +383,7 @@ module.exports = {
   listarPersonasDelGrupo,
   editarResponsablesDeTurno,
   listarGrupos,
+  listarMisGrupos,
   obtenerGrupo,
   listarUsuariosDisponibles,
   crearGrupo,
