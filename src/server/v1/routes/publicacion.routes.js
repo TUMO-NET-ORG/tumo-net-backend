@@ -33,7 +33,8 @@ const upload = multer({
 
 const router = express.Router();
 
-router.get('/disciplinas', autenticar, publicacionController.listarDisciplinas);
+router.get('/imagenes/:nombreArchivo', autenticar, publicacionController.obtenerImagen);
+router.get('/disciplinas', publicacionController.listarDisciplinas);
 router.get('/', autenticar, publicacionController.listarPublicaciones);
 router.get('/:id/comentarios', autenticar, publicacionController.listarComentarios);
 router.post('/:id/comentarios', autenticar, publicacionController.crearComentario);

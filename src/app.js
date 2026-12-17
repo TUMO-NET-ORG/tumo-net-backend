@@ -2,7 +2,6 @@
 
 require('dotenv').config({ quiet: true });
 const express = require('express');
-const path = require('path');
 const helmet = require('helmet');
 const cors = require('cors');
 const usuarioRoutes = require('./server/v1/routes/usuario.routes');
@@ -30,8 +29,6 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 app.use(express.json());
-app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
-
 app.get('/api/health', (req, res) => res.json({ estado: 'ok' }));
 app.use('/api/v1/usuarios', usuarioRoutes);
 app.use('/api/v1/auth', authRoutes);

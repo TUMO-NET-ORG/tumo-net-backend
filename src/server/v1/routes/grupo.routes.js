@@ -8,6 +8,7 @@ const { ROLES_TRABAJADORES } = require('../utils/roles');
 const router = express.Router();
 
 router.get('/', autenticar, grupoController.listarGrupos);
+router.get('/mis-grupos', autenticar, grupoController.listarMisGrupos);
 router.get(
   '/usuarios-disponibles',
   autenticar,

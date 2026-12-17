@@ -3,22 +3,33 @@ const { TIPOS_REACCION } = require('../utils/reacciones');
 
 async function listarDisciplinas() {
   const [filas] = await pool.execute(
-    'SELECT id, codigo, nombre FROM disciplinas ORDER BY nombre',
+    'SELECT id, codigo, nombre FROM disciplinas WHERE activo = 1 ORDER BY nombre',
   );
   return filas;
 }
 
 async function buscarDisciplina(disciplinaId) {
   const [filas] = await pool.execute(
-    'SELECT id, codigo, nombre FROM disciplinas WHERE id = ?',
+    'SELECT id, codigo, nombre FROM disciplinas WHERE id = ? AND activo = 1',
     [disciplinaId],
   );
   return filas[0] ?? null;
 }
 
-async function listar({ pagina, limite, disciplina, estado, usuarioId }) {
+async function listar({ pagina, limite, disciplina, estado, usuarioId, grupoId }) {
   const condiciones = ['p.activo = ?'];
   const parametros = [estado === 'dadas_de_baja' ? 0 : 1];
+
+  if (grupoId) {
+    condiciones.push(`p.grupo_id = ? AND EXISTS (
+      SELECT 1 FROM grupo_integrantes gi
+       JOIN grupos g ON g.id = gi.grupo_id AND g.activo = 1
+      WHERE gi.grupo_id = p.grupo_id AND gi.usuario_id = ?
+    )`);
+    parametros.push(grupoId, usuarioId);
+  } else {
+    condiciones.push('p.grupo_id IS NULL');
+  }
 
   if (disciplina) {
     condiciones.push('d.codigo = ?');
@@ -29,7 +40,7 @@ async function listar({ pagina, limite, disciplina, estado, usuarioId }) {
   const offset = (pagina - 1) * limite;
 
   const [publicaciones] = await pool.query(
-    `SELECT p.id, p.usuario_id, p.texto, p.enlace_url, p.fecha_creacion,
+    `SELECT p.id, p.usuario_id, p.grupo_id, p.texto, p.enlace_url, p.fecha_creacion,
             p.fecha_eliminacion, p.eliminado_por,
             (SELECT COUNT(*) FROM comentarios_publicacion c
               WHERE c.publicacion_id = p.id AND c.activo = 1) AS cantidad_comentarios,
@@ -63,7 +74,9 @@ async function listar({ pagina, limite, disciplina, estado, usuarioId }) {
 
   const ids = publicaciones.map((publicacion) => publicacion.id);
   const [imagenes] = await pool.query(
-    `SELECT id, publicacion_id, nombre_archivo, url, tipo_mime, tamanio
+    `SELECT id, publicacion_id, nombre_archivo,
+            CONCAT('/api/v1/publicaciones/imagenes/', nombre_archivo) AS url,
+            tipo_mime, tamanio
        FROM publicacion_imagenes
       WHERE publicacion_id IN (?)`,
     [ids],
@@ -172,6 +185,44 @@ async function existePublicacionActiva(publicacionId) {
     [publicacionId],
   );
   return filas.length > 0;
+}
+
+async function verificarAccesoPublicacion(publicacionId, usuarioId) {
+  const [filas] = await pool.execute(
+    `SELECT p.id, p.grupo_id,
+            (p.grupo_id IS NULL OR EXISTS (
+              SELECT 1
+                FROM grupo_integrantes gi
+                JOIN grupos g ON g.id = gi.grupo_id AND g.activo = 1
+               WHERE gi.grupo_id = p.grupo_id AND gi.usuario_id = ?
+            )) AS puede_ver
+       FROM publicaciones p
+      WHERE p.id = ?`,
+    [usuarioId, publicacionId],
+  );
+  return filas[0] ?? null;
+}
+
+async function puedeAccederGrupo(grupoId, usuarioId) {
+  const [filas] = await pool.execute(
+    `SELECT 1
+       FROM grupos g
+       JOIN grupo_integrantes gi ON gi.grupo_id = g.id
+      WHERE g.id = ? AND g.activo = 1 AND gi.usuario_id = ?`,
+    [grupoId, usuarioId],
+  );
+  return filas.length > 0;
+}
+
+async function buscarImagenPorNombre(nombreArchivo) {
+  const [filas] = await pool.execute(
+    `SELECT pi.nombre_archivo, p.id AS publicacion_id, p.activo
+       FROM publicacion_imagenes pi
+       JOIN publicaciones p ON p.id = pi.publicacion_id
+      WHERE pi.nombre_archivo = ?`,
+    [nombreArchivo],
+  );
+  return filas[0] ?? null;
 }
 
 async function listarComentarios(publicacionId, usuarioId, incluirEliminados) {
@@ -402,7 +453,7 @@ async function borrarComentarioPermanentemente(publicacionId, comentarioId) {
 
 async function buscarParaGestionar(publicacionId) {
   const [[publicacion]] = await pool.execute(
-    `SELECT id, usuario_id, disciplina_id, texto, enlace_url, activo
+    `SELECT id, usuario_id, grupo_id, disciplina_id, texto, enlace_url, activo
        FROM publicaciones
       WHERE id = ?`,
     [publicacionId],
@@ -410,7 +461,9 @@ async function buscarParaGestionar(publicacionId) {
   if (!publicacion) return null;
 
   const [imagenes] = await pool.execute(
-    `SELECT id, nombre_archivo, url, tipo_mime, tamanio
+    `SELECT id, nombre_archivo,
+            CONCAT('/api/v1/publicaciones/imagenes/', nombre_archivo) AS url,
+            tipo_mime, tamanio
        FROM publicacion_imagenes
       WHERE publicacion_id = ?
       ORDER BY id`,
@@ -472,7 +525,7 @@ async function editar({
         [archivos.map((archivo) => [
           publicacionId,
           archivo.filename,
-          `/uploads/publicaciones/${archivo.filename}`,
+          `/api/v1/publicaciones/imagenes/${archivo.filename}`,
           archivo.mimetype,
           archivo.size,
         ])],
@@ -505,7 +558,7 @@ async function borrarPermanentemente(publicacionId) {
     await conexion.beginTransaction();
     const [[publicacion]] = await conexion.execute(
       `SELECT id FROM publicaciones
-        WHERE id = ? AND activo = 0
+        WHERE id = ?
         FOR UPDATE`,
       [publicacionId],
     );
@@ -521,7 +574,7 @@ async function borrarPermanentemente(publicacionId) {
       [publicacionId],
     );
     await conexion.execute(
-      'DELETE FROM publicaciones WHERE id = ? AND activo = 0',
+      'DELETE FROM publicaciones WHERE id = ?',
       [publicacionId],
     );
     await conexion.commit();
@@ -534,14 +587,14 @@ async function borrarPermanentemente(publicacionId) {
   }
 }
 
-async function crear({ usuarioId, disciplinaId, texto, enlaceUrl, archivos }) {
+async function crear({ usuarioId, grupoId, disciplinaId, texto, enlaceUrl, archivos }) {
   const conexion = await pool.getConnection();
   try {
     await conexion.beginTransaction();
     const [resultado] = await conexion.execute(
-      `INSERT INTO publicaciones (usuario_id, disciplina_id, texto, enlace_url)
-       VALUES (?, ?, ?, ?)`,
-      [usuarioId, disciplinaId, texto, enlaceUrl],
+      `INSERT INTO publicaciones (usuario_id, grupo_id, disciplina_id, texto, enlace_url)
+       VALUES (?, ?, ?, ?, ?)`,
+      [usuarioId, grupoId, disciplinaId, texto, enlaceUrl],
     );
     const publicacionId = resultado.insertId;
 
@@ -553,7 +606,7 @@ async function crear({ usuarioId, disciplinaId, texto, enlaceUrl, archivos }) {
         [archivos.map((archivo) => [
           publicacionId,
           archivo.filename,
-          `/uploads/publicaciones/${archivo.filename}`,
+          `/api/v1/publicaciones/imagenes/${archivo.filename}`,
           archivo.mimetype,
           archivo.size,
         ])],
@@ -572,7 +625,7 @@ async function crear({ usuarioId, disciplinaId, texto, enlaceUrl, archivos }) {
 
 async function buscarPorId(publicacionId) {
   const [[publicacion]] = await pool.query(
-    `SELECT p.id, p.usuario_id, p.texto, p.enlace_url, p.fecha_creacion,
+    `SELECT p.id, p.usuario_id, p.grupo_id, p.texto, p.enlace_url, p.fecha_creacion,
             d.id AS disciplina_id, d.codigo AS disciplina_codigo, d.nombre AS disciplina_nombre
        FROM publicaciones p
        JOIN disciplinas d ON d.id = p.disciplina_id
@@ -582,7 +635,9 @@ async function buscarPorId(publicacionId) {
   if (!publicacion) return null;
 
   const [imagenes] = await pool.execute(
-    `SELECT id, nombre_archivo, url, tipo_mime, tamanio
+    `SELECT id, nombre_archivo,
+            CONCAT('/api/v1/publicaciones/imagenes/', nombre_archivo) AS url,
+            tipo_mime, tamanio
        FROM publicacion_imagenes
       WHERE publicacion_id = ?
       ORDER BY id`,
@@ -595,6 +650,9 @@ module.exports = {
   listarDisciplinas,
   buscarDisciplina,
   listar,
+  verificarAccesoPublicacion,
+  puedeAccederGrupo,
+  buscarImagenPorNombre,
   reaccionar,
   existePublicacionActiva,
   listarComentarios,

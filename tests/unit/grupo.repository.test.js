@@ -162,6 +162,20 @@ describe('listar', () => {
   });
 });
 
+describe('listarMios', () => {
+  test('devuelve los grupos activos donde la persona tiene una membresía', async () => {
+    const grupos = [{ id: 8, nombre: 'Robótica' }];
+    pool.query.mockResolvedValue([grupos]);
+
+    await expect(grupoRepository.listarMios(27)).resolves.toEqual(grupos);
+
+    const [sql, parametros] = pool.query.mock.calls[0];
+    expect(sql).toContain('propio.usuario_id = ?');
+    expect(sql).toContain('g.activo = 1');
+    expect(parametros).toEqual([27]);
+  });
+});
+
 describe('crear', () => {
   test('inserta el grupo y sus personas en una transacción', async () => {
     const conn = mockConexion();

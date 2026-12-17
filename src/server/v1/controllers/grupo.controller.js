@@ -9,6 +9,7 @@ const {
 } = require('../validators/grupo.validator');
 const {
   listarGrupos: listarGruposService,
+  listarMisGrupos: listarMisGruposService,
   obtenerGrupo: obtenerGrupoService,
   listarUsuariosDisponibles: listarUsuariosDisponiblesService,
   crearGrupo: crearGrupoService,
@@ -31,6 +32,11 @@ async function listarGrupos(req, res) {
 
   const resultado = await listarGruposService(validacion.value, req.usuario);
   return res.status(200).json(resultado); // { grupos, paginacion }
+}
+
+async function listarMisGrupos(req, res) {
+  const grupos = await listarMisGruposService(req.usuario.id);
+  return res.status(200).json({ grupos });
 }
 
 // GET /api/v1/grupos/:id
@@ -142,6 +148,7 @@ async function borrarGrupo(req, res) {
 
 module.exports = {
   listarGrupos,
+  listarMisGrupos,
   obtenerGrupo,
   listarUsuariosDisponibles,
   crearGrupo,

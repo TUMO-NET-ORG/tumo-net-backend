@@ -1,3 +1,4 @@
+const path = require('path');
 const {
   crearPublicacionSchema,
   editarPublicacionSchema,
@@ -13,6 +14,14 @@ const { responderDatosInvalidos } = require('../utils/respuesta');
 async function listarDisciplinas(req, res) {
   const disciplinas = await publicacionService.listarDisciplinas();
   return res.status(200).json({ disciplinas });
+}
+
+async function obtenerImagen(req, res) {
+  const nombreArchivo = await publicacionService.obtenerImagenPublicacion(
+    req.params.nombreArchivo,
+    req.usuario,
+  );
+  return res.sendFile(path.join(process.cwd(), 'uploads', 'publicaciones', nombreArchivo));
 }
 
 async function listarPublicaciones(req, res) {
@@ -145,6 +154,7 @@ async function borrarComentarioPermanentemente(req, res) {
   await publicacionService.borrarComentarioPermanentementePublicacion(
     validacionIds.value.id,
     validacionIds.value.comentarioId,
+    req.usuario,
   );
   return res.status(204).send();
 }
@@ -225,12 +235,14 @@ async function borrarPermanentementePublicacion(req, res) {
   }
   const resultado = await publicacionService.borrarPermanentementePublicacion(
     validacionId.value.id,
+    req.usuario,
   );
   return res.status(200).json(resultado);
 }
 
 module.exports = {
   listarDisciplinas,
+  obtenerImagen,
   listarPublicaciones,
   listarComentarios,
   reaccionarComentario,

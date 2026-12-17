@@ -183,6 +183,22 @@ async function listar({ soloDelUsuario, buscar, tipo, limite, offset }) {
   return { grupos, total };
 }
 
+async function listarMios(usuarioId) {
+  const [grupos] = await pool.query(
+    `SELECT g.id, g.nombre, g.descripcion, g.tipo,
+            COUNT(otros.usuario_id) AS cantidad_integrantes
+       FROM grupos g
+       JOIN grupo_integrantes propio
+         ON propio.grupo_id = g.id AND propio.usuario_id = ?
+       LEFT JOIN grupo_integrantes otros ON otros.grupo_id = g.id
+      WHERE g.activo = 1
+      GROUP BY g.id
+      ORDER BY g.nombre, g.id`,
+    [usuarioId],
+  );
+  return grupos;
+}
+
 //CREAR
 
 /* Arma las filas [grupo_id, usuario_id, es_responsable] para insertar. */
@@ -492,6 +508,7 @@ module.exports = {
   listarPersonas,
   listarUsuariosDisponibles,
   listar,
+  listarMios,
   crear,
   actualizar,
   darDeBaja,

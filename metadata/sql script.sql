@@ -193,13 +193,18 @@ create table disciplinas (
   id int unsigned auto_increment primary key,
   codigo varchar(30) not null,
   nombre varchar(60) not null,
+  activo tinyint not null default 1,
   unique key uk_disciplina_codigo (codigo)
 ) engine=innodb default charset=utf8mb4 collate=utf8mb4_unicode_ci;
 
 insert into disciplinas (codigo, nombre) values
-  ('programacion', 'Programación'),
-  ('diseno', 'Diseño'),
   ('animacion', 'Animación'),
+  ('cine', 'Cine'),
+  ('desarrollo_videojuegos', 'Desarrollo de Videojuegos'),
+  ('ia_generativa', 'Inteligencia Artificial Generativa'),
+  ('modelado_3d', 'Modelado 3D'),
+  ('musica', 'Música'),
+  ('programacion', 'Programación'),
   ('robotica', 'Robótica');
 
 create table publicaciones (
