@@ -1,4 +1,5 @@
 const path = require('path');
+const AppError = require('../errors/AppError');
 const {
   crearPublicacionSchema,
   editarPublicacionSchema,
@@ -16,12 +17,23 @@ async function listarDisciplinas(req, res) {
   return res.status(200).json({ disciplinas });
 }
 
-async function obtenerImagen(req, res) {
+async function obtenerImagen(req, res, next) {
   const nombreArchivo = await publicacionService.obtenerImagenPublicacion(
     req.params.nombreArchivo,
     req.usuario,
   );
-  return res.sendFile(path.join(process.cwd(), 'uploads', 'publicaciones', nombreArchivo));
+  const rutaArchivo = path.join(process.cwd(), 'uploads', 'publicaciones', nombreArchivo);
+  return res.sendFile(rutaArchivo, (error) => {
+    if (!error || res.headersSent) {
+      return;
+    }
+    // La imagen está registrada en la base pero el archivo no está en el disco.
+    if (error.code === 'ENOENT' || error.status === 404) {
+      console.error('Falta el archivo de una imagen registrada:', nombreArchivo);
+      return next(new AppError(404, 'La imagen no existe', 'IMAGEN_NO_ENCONTRADA'));
+    }
+    return next(error);
+  });
 }
 
 async function listarPublicaciones(req, res) {
