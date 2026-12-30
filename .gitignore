@@ -147,3 +147,6 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# Imágenes que suben los usuarios (no se versionan)
+uploads/

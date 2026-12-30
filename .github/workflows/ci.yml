@@ -1,0 +1,58 @@
+name: CI backend
+
+on:
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+jobs:
+  calidad:
+    name: Lint y pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  base-de-datos:
+    name: Base desde cero
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci
+          MYSQL_DATABASE: tumo_net
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      PORT: 3000
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: ci
+      DB_NAME: tumo_net
+      JWT_SECRET: solo-para-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Crear la base con el script
+        run: mysql -h 127.0.0.1 -u root -pci < "metadata/sql script.sql"
+      - name: Levantar la API y consultar la base
+        run: |
+          npm start &
+          curl --fail --retry 15 --retry-delay 1 --retry-connrefused http://localhost:3000/api/health
+          curl --fail http://localhost:3000/api/v1/turnos

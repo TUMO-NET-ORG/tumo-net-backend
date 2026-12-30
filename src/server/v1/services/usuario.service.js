@@ -4,8 +4,18 @@ const AppError = require('../errors/AppError');
 const usuarioRepository = require('../repositories/usuario.repository');
 const authRepository = require('../repositories/auth.repository');
 const grupoRepository = require('../repositories/grupo.repository');
+const turnoRepository = require('../repositories/turno.repository');
 const { ROLES_RESPONSABLE } = require('./grupo.service');
 const { enviarCodigoVerificacion, enviarEnlaceAccion } = require('./mail.service');
+const { generarCsv } = require('../utils/csv');
+const {
+  ROLES,
+  ROLES_ADMINISTRADORES,
+  ROLES_GESTION_ESTUDIANTES,
+  ROLES_RESPONSABLES_DE_TURNO,
+  rolIgualOInferior,
+} = require('../utils/roles');
+const { vencimientoInvitacion } = require('../utils/invitacion');
 
 const DURACION_CODIGO_MINUTOS = 15;
 
@@ -50,8 +60,12 @@ function hashearCodigo(codigo) {
   return crypto.createHash('sha256').update(codigo).digest('hex');
 }
 
-async function darDeAltaUsuario(datos) {
-  const ids = await usuarioRepository.buscarIdsPorCodigo('alumno', 'pendiente_verificacion');
+async function darDeAltaUsuario({ turnoId, ...datos }) {
+  // El autorregistro crea siempre un estudiante, con el turno que eligió.
+  const turnos = [turnoId];
+  await validarTurnos('estudiante', turnos);
+
+  const ids = await usuarioRepository.buscarIdsPorCodigo('estudiante', 'pendiente_verificacion');
 
   if (!ids || ids.id_rol === null || ids.id_estado === null) {
     throw new AppError(
@@ -72,6 +86,7 @@ async function darDeAltaUsuario(datos) {
     const usuario = await usuarioRepository.crearConVerificacion(
       {
         ...datos,
+        turnos,
         passwordHash,
         idRol: ids.id_rol,
         idEstado: ids.id_estado,
@@ -113,10 +128,135 @@ function errorDuplicado(error) {
   );
 }
 
-// CU01 (RF1): el administrador crea un usuario individualmente con el rol
-// indicado. La cuenta queda activa (no requiere verificar el email, porque la
-// crea el administrador) y la contraseña inicial se guarda hasheada (RNF07).
-async function crearUsuarioPorAdmin(datos) {
+/* ---------- Jerarquía de roles (RNF12) ----------
+ superadmin > administrador > staff = tutor = líder de taller > estudiante.
+ A los estudiantes los crean y gestionan solo superadmin, administrador y tutor;
+ staff y líder de taller solo los ven.
+ `actor` es quien hace el cambio (req.usuario) y `objetivo` el usuario afectado. */
+
+function errorSoloGestoresDeEstudiantes() {
+  return new AppError(
+    403,
+    'Solo un superadmin, administrador o tutor puede gestionar estudiantes',
+    'SIN_PERMISO',
+  );
+}
+
+// Solo se opera sobre usuarios con un rol de igual o menor nivel que el propio.
+function verificarPuedeGestionar(actor, objetivo) {
+  if (!rolIgualOInferior(objetivo.rol, actor.rol)) {
+    throw new AppError(
+      403,
+      'No podés gestionar a un usuario con un rol superior al tuyo',
+      'ROL_SUPERIOR',
+    );
+  }
+  if (objetivo.rol === 'estudiante' && !ROLES_GESTION_ESTUDIANTES.includes(actor.rol)) {
+    throw errorSoloGestoresDeEstudiantes();
+  }
+}
+
+// Solo se asignan roles de igual o menor nivel que el propio. El rol estudiante,
+// solo quien gestiona estudiantes.
+function verificarPuedeAsignarRol(actor, rol) {
+  if (!ROLES.includes(rol)) {
+    throw new AppError(400, 'El rol indicado no existe', 'ROL_INVALIDO');
+  }
+  if (!rolIgualOInferior(rol, actor.rol)) {
+    throw new AppError(
+      403,
+      'No podés asignar un rol superior al tuyo',
+      'ROL_SUPERIOR',
+    );
+  }
+  if (rol === 'estudiante' && !ROLES_GESTION_ESTUDIANTES.includes(actor.rol)) {
+    throw errorSoloGestoresDeEstudiantes();
+  }
+}
+
+// Datos personales, email y contraseña: los de un estudiante, quien gestiona
+// estudiantes; los de un trabajador, solo un administrador o superadmin.
+function verificarPuedeEditarDatos(actor, objetivo) {
+  verificarPuedeGestionar(actor, objetivo);
+  if (objetivo.rol !== 'estudiante' && !ROLES_ADMINISTRADORES.includes(actor.rol)) {
+    throw new AppError(
+      403,
+      'Solo un administrador puede modificar los datos o la contraseña de otro trabajador',
+      'SIN_PERMISO',
+    );
+  }
+}
+
+// Siempre tiene que quedar al menos un superadmin activo: si el objetivo es el
+// único, no se le puede quitar el rol ni dejar de estar activo.
+async function verificarNoEsUltimoSuperadmin(objetivo) {
+  if (objetivo.rol !== 'superadmin') return;
+  const otrosActivos = await usuarioRepository.contarSuperadminsActivos(objetivo.id);
+  if (otrosActivos === 0) {
+    throw new AppError(
+      400,
+      'Es el único superadmin activo: no se le puede quitar el rol ni cambiar el estado',
+      'ULTIMO_SUPERADMIN',
+    );
+  }
+}
+
+/* ---------- Turnos (CU18) ----------
+ Estudiante: exactamente un turno. Los trabajadores no tienen turno.
+ El turno de un estudiante lo eligen y lo cambian quienes gestionan estudiantes. */
+
+async function validarTurnos(rol, turnos) {
+  if (rol !== 'estudiante' && turnos.length > 0) {
+    throw new AppError(400, 'Los trabajadores no tienen turno', 'TRABAJADOR_SIN_TURNO');
+  }
+  if (rol === 'estudiante' && turnos.length === 0) {
+    throw new AppError(400, 'El estudiante tiene que tener un turno', 'TURNO_REQUERIDO');
+  }
+  if (rol === 'estudiante' && turnos.length > 1) {
+    throw new AppError(400, 'Un estudiante puede tener un solo turno', 'UN_SOLO_TURNO');
+  }
+
+  const existentes = await turnoRepository.buscarIdsExistentes(turnos);
+  const inexistentes = turnos.filter((id) => !existentes.includes(id));
+  if (inexistentes.length > 0) {
+    throw new AppError(
+      400,
+      `Estos turnos no existen: ${inexistentes.join(', ')}`,
+      'TURNOS_INEXISTENTES',
+    );
+  }
+}
+
+/* Un tutor o líder de taller que deja de serlo sale de todos los grupos de turno.
+ Si es el único responsable de alguno, ese grupo quedaría sin responsable. */
+async function verificarNoDejaGruposDeTurnoSinResponsable(usuarioId) {
+  const grupos = await grupoRepository.buscarGruposDeTurnoDondeEsUnicoResponsable(usuarioId);
+  if (grupos.length > 0) {
+    throw new AppError(
+      409,
+      `No se puede cambiar el rol: es el único responsable de ${listarNombres(grupos)}. Asigná otro responsable primero.`,
+      'UNICO_RESPONSABLE_DE_GRUPOS',
+      { grupos },
+    );
+  }
+}
+
+async function buscarUsuarioOFallar(id) {
+  const usuario = await usuarioRepository.buscarPorId(id);
+  if (!usuario) {
+    throw new AppError(404, 'El usuario no existe', 'USUARIO_NO_ENCONTRADO');
+  }
+  return usuario;
+}
+
+// CU01 (RF1): un trabajador crea un usuario individualmente con el rol
+// indicado, que tiene que ser igual o inferior al suyo. La cuenta queda
+// pendiente y se envía una invitación por mail para que defina su contraseña.
+async function crearUsuarioPorAdmin(datos, actor) {
+  const turnos = datos.turnos ?? [];
+  verificarPuedeAsignarRol(actor, datos.rol);
+  await validarTurnos(datos.rol, turnos);
+
   const ids = await usuarioRepository.buscarIdsPorCodigo(
     datos.rol,
     'pendiente_verificacion',
@@ -136,20 +276,21 @@ async function crearUsuarioPorAdmin(datos) {
 
   const passwordHash = await argon2.hash(crypto.randomBytes(32).toString('hex'));
 
+  // El usuario y su invitación se guardan juntos (o no se guarda nada). El mail
+  // va después: si falla, la cuenta queda pendiente con una invitación válida y
+  // la persona puede pedir otra desde "Olvidé mi contraseña".
+  const token = crypto.randomBytes(32).toString('hex');
+
   try {
     const usuario = await usuarioRepository.crearPendientePorAdmin({
       ...datos,
+      turnos,
+      responsableDeTurnos: ROLES_RESPONSABLES_DE_TURNO.includes(datos.rol),
       passwordHash,
       idRol: ids.id_rol,
       idEstado: ids.id_estado,
+      invitacion: { tokenHash: hashearCodigo(token), fechaExpiracion: vencimientoInvitacion() },
     });
-    const token = crypto.randomBytes(32).toString('hex');
-    await authRepository.crearTokenAccion(
-      usuario.id,
-      hashearCodigo(token),
-      new Date(Date.now() + DURACION_CODIGO_MINUTOS * 60 * 1000),
-      'invitacion',
-    );
     try {
       await enviarEnlaceAccion(datos.email, token, 'invitacion');
     } catch (error) {
@@ -168,19 +309,16 @@ async function crearUsuarioPorAdmin(datos) {
   }
 }
 
+// Todos los trabajadores pueden ver cualquier usuario (el listado no se filtra por jerarquía).
 async function obtenerUsuarioPorAdmin(id) {
-  const usuario = await usuarioRepository.buscarPorId(id);
-  if (!usuario) {
-    throw new AppError(404, 'El usuario no existe', 'USUARIO_NO_ENCONTRADO');
-  }
-  return usuario;
+  const usuario = await buscarUsuarioOFallar(id);
+  const turnos = await turnoRepository.listarDeUsuario(id);
+  return { ...usuario, turnos };
 }
 
-async function solicitarCambioEmailPorAdmin(id, email) {
-  const usuario = await usuarioRepository.buscarPorId(id);
-  if (!usuario) {
-    throw new AppError(404, 'El usuario no existe', 'USUARIO_NO_ENCONTRADO');
-  }
+async function solicitarCambioEmailPorAdmin(id, email, actor) {
+  const usuario = await buscarUsuarioOFallar(id);
+  verificarPuedeEditarDatos(actor, usuario);
 
   const existente = await authRepository.buscarPorEmail(email);
   if (existente && existente.id !== id) {
@@ -199,29 +337,60 @@ async function solicitarCambioEmailPorAdmin(id, email) {
   return { mensaje: 'Se envió un enlace de confirmación al nuevo email' };
 }
 
-// CU01 (RF1): el administrador edita los datos de un usuario, incluido el
-// rol. El cambio de rol aplica en la próxima petición del usuario, porque el
-// middleware lee el rol desde la base y no desde el token.
-async function editarUsuarioPorAdmin(id, cambios, admin) {
-  const usuario = await usuarioRepository.buscarPorId(id);
+// CU01 (RF1): edición de un usuario, incluido el rol. El cambio de rol aplica
+// en la próxima petición del usuario, porque el middleware lee el rol desde la
+// base y no desde el token.
+//  - Rol: cualquier trabajador, sobre usuarios con rol igual o inferior al suyo
+//    y asignando como tope su propio rol.
+//  - Resto de los datos: ver verificarPuedeEditarDatos.
+async function editarUsuarioPorAdmin(id, cambios, actor) {
+  const usuario = await buscarUsuarioOFallar(id);
+  const { rol, turnos, ...datos } = cambios;
+  const cambiaRol = rol !== undefined && rol !== usuario.rol;
+  const rolFinal = rol ?? usuario.rol;
 
-  if (!usuario) {
-    throw new AppError(404, 'El usuario no existe', 'USUARIO_NO_ENCONTRADO');
+  verificarPuedeGestionar(actor, usuario);
+  if (Object.keys(datos).length > 0) {
+    verificarPuedeEditarDatos(actor, usuario);
   }
 
-  if (
-    id === admin.id &&
-    cambios.rol !== undefined &&
-    cambios.rol !== 'administrador'
-  ) {
-    throw new AppError(
-      400,
-      'No podés quitarte a vos mismo el rol de administrador',
-      'AUTO_CAMBIO_ROL',
-    );
+  if (cambiaRol) {
+    if (id === actor.id) {
+      throw new AppError(
+        400,
+        'No podés cambiar tu propio rol',
+        'AUTO_CAMBIO_ROL',
+      );
+    }
+    verificarPuedeAsignarRol(actor, rol);
+    await verificarNoEsUltimoSuperadmin(usuario);
   }
 
-  const { rol, ...datos } = cambios;
+  // Turnos (CU18): solo los estudiantes tienen, exactamente uno. Al pasar a
+  // estudiante hay que indicar su turno; al pasar a trabajador lo pierde.
+  let turnosFinales = turnos;
+  if (cambiaRol && usuario.rol === 'estudiante' && rolFinal !== 'estudiante') {
+    turnosFinales = turnos ?? [];
+  }
+  if (cambiaRol && rolFinal === 'estudiante' && turnos === undefined) {
+    throw new AppError(400, 'Indicá el turno del estudiante', 'TURNO_REQUERIDO');
+  }
+  if (turnosFinales !== undefined) {
+    await validarTurnos(rolFinal, turnosFinales);
+  }
+
+  // Grupos de turno: tutores y líderes de taller son responsables de todos.
+  const eraResponsableDeTurnos = ROLES_RESPONSABLES_DE_TURNO.includes(usuario.rol);
+  const esResponsableDeTurnos = ROLES_RESPONSABLES_DE_TURNO.includes(rolFinal);
+  let gruposDeTurno;
+  if (cambiaRol && esResponsableDeTurnos && !eraResponsableDeTurnos) {
+    gruposDeTurno = 'agregar';
+  } else if (cambiaRol && ((eraResponsableDeTurnos && !esResponsableDeTurnos) || rolFinal === 'estudiante')) {
+    // Deja de ser responsable automático (o pasa a estudiante, que no puede ser
+    // responsable): sale de todos los grupos de turno.
+    await verificarNoDejaGruposDeTurnoSinResponsable(id);
+    gruposDeTurno = 'quitar';
+  }
 
   if (rol !== undefined) {
     const ids = await usuarioRepository.buscarIdsPorCodigo(rol, 'activo');
@@ -232,10 +401,10 @@ async function editarUsuarioPorAdmin(id, cambios, admin) {
 
     datos.idRol = ids.id_rol;
 
-    // Un rol que no puede ser responsable (alumno) no se le puede dar a quien
-    // es responsable de algún grupo: el grupo quedaría con un responsable inválido.
+    // Un estudiante no puede ser responsable: no se le puede dar ese rol a quien
+    // es responsable de algún grupo personalizado (los de turno se resuelven arriba).
     if (!ROLES_RESPONSABLE.includes(rol)) {
-      const grupos = await grupoRepository.buscarGruposDondeEsResponsable(id);
+      const grupos = await grupoRepository.buscarGruposDondeEsResponsable(id, { soloPersonalizados: true });
       if (grupos.length > 0) {
         throw new AppError(
           409,
@@ -248,7 +417,8 @@ async function editarUsuarioPorAdmin(id, cambios, admin) {
   }
 
   try {
-    return await usuarioRepository.actualizar(id, datos);
+    const actualizado = await usuarioRepository.actualizar(id, datos, turnosFinales, gruposDeTurno);
+    return { ...actualizado, turnos: await turnoRepository.listarDeUsuario(id) };
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') {
       throw errorDuplicado(error);
@@ -258,12 +428,12 @@ async function editarUsuarioPorAdmin(id, cambios, admin) {
   }
 }
 
-// CU01 (flujo 3.b, RF2): el administrador cambia el estado de un usuario.
-// Al dejar de estar activo no puede iniciar sesión, y el token que ya tenía
-// deja de servir en su próxima petición (el middleware lee el estado de la
-// base).
-async function cambiarEstadoPorAdmin(id, estado, admin) {
-  if (id === admin.id) {
+// CU01 (flujo 3.b, RF2): un trabajador cambia el estado de un usuario con rol
+// igual o inferior al suyo. Al dejar de estar activo no puede iniciar sesión,
+// y el token que ya tenía deja de servir en su próxima petición (el middleware
+// lee el estado de la base).
+async function cambiarEstadoPorAdmin(id, estado, actor) {
+  if (id === actor.id) {
     throw new AppError(
       400,
       'No podés cambiar tu propio estado',
@@ -271,24 +441,37 @@ async function cambiarEstadoPorAdmin(id, estado, admin) {
     );
   }
 
-  const usuario = await usuarioRepository.buscarPorId(id);
+  if (estado === 'pendiente_verificacion') {
+    throw new AppError(
+      400,
+      'El estado pendiente de verificación no se puede asignar manualmente',
+      'ESTADO_NO_ADMINISTRABLE',
+    );
+  }
 
-  if (!usuario) {
-    throw new AppError(404, 'El usuario no existe', 'USUARIO_NO_ENCONTRADO');
+  const usuario = await buscarUsuarioOFallar(id);
+  verificarPuedeGestionar(actor, usuario);
+  if (estado !== 'activo') {
+    await verificarNoEsUltimoSuperadmin(usuario);
   }
 
   const idEstado = await usuarioRepository.buscarIdEstadoPorCodigo(estado);
 
   if (idEstado === null) {
     throw new AppError(
-      500,
-      'La configuración inicial de roles y estados está incompleta',
-      'CONFIGURACION_USUARIO_INCOMPLETA',
+      400,
+      'El estado indicado no existe',
+      'ESTADO_INVALIDO',
     );
   }
 
   if (estado !== 'dado_de_baja') {
-    return usuarioRepository.actualizarEstado(id, idEstado);
+    const actualizado = await usuarioRepository.actualizarEstado(id, idEstado);
+    // Al darse de baja salió de todos sus grupos: al reactivarlo vuelve a los de turno.
+    if (estado === 'activo' && usuario.estado === 'dado_de_baja') {
+      await reincorporarAGruposDeTurno(usuario);
+    }
+    return actualizado;
   }
 
   // Un usuario dado de baja deja de estar en todos sus grupos, pero ningún
@@ -307,15 +490,24 @@ async function cambiarEstadoPorAdmin(id, estado, admin) {
   return resultado.usuario;
 }
 
+async function reincorporarAGruposDeTurno(usuario) {
+  if (ROLES_RESPONSABLES_DE_TURNO.includes(usuario.rol)) {
+    await grupoRepository.agregarComoResponsableDeTurnos(null, usuario.id);
+  } else if (usuario.rol === 'estudiante') {
+    const turnos = await turnoRepository.listarDeUsuario(usuario.id);
+    await grupoRepository.agregarAGruposDeTurnos(null, usuario.id, turnos.map((t) => t.id));
+  }
+}
+
 function listarNombres(grupos) {
   return grupos.map((grupo) => grupo.nombre).join(', ');
 }
 
-// CU01 (flujo 3.a, RF4): el administrador restablece la contraseña de un
-// usuario. La temporal se devuelve una sola vez para que el administrador se
-// la comunique; solo se guarda su hash (RNF07).
-async function restablecerPasswordPorAdmin(id, admin) {
-  if (id === admin.id) {
+// CU01 (flujo 3.a, RF4): restablece la contraseña de un usuario (permisos en
+// verificarPuedeEditarDatos). La temporal se devuelve una sola vez para que se
+// la comuniquen al usuario; solo se guarda su hash (RNF07).
+async function restablecerPasswordPorAdmin(id, actor) {
+  if (id === actor.id) {
     throw new AppError(
       400,
       'Para cambiar tu propia contraseña usá la opción de cambio de contraseña',
@@ -323,11 +515,8 @@ async function restablecerPasswordPorAdmin(id, admin) {
     );
   }
 
-  const usuario = await usuarioRepository.buscarPorId(id);
-
-  if (!usuario) {
-    throw new AppError(404, 'El usuario no existe', 'USUARIO_NO_ENCONTRADO');
-  }
+  const usuario = await buscarUsuarioOFallar(id);
+  verificarPuedeEditarDatos(actor, usuario);
 
   const passwordTemporal = generarPasswordTemporal();
   const passwordHash = await argon2.hash(passwordTemporal);
@@ -340,17 +529,21 @@ async function restablecerPasswordPorAdmin(id, admin) {
 }
 
 // CU01 (flujo principal, paso 2): listado paginado para el administrador.
-async function listarUsuarios({ busqueda, rol, estado, pagina, tamanioPagina }) {
+async function listarUsuarios({ busqueda, rol, estado, turnos, pagina, tamanioPagina }) {
   const { usuarios, total } = await usuarioRepository.listar({
     busqueda,
     rol,
     estado,
+    turnos,
     limite: tamanioPagina,
     offset: (pagina - 1) * tamanioPagina,
   });
 
+  // CU18: referencias de los turnos de cada usuario de la página (ej. ['G1', 'G2']).
+  const referencias = await turnoRepository.referenciasPorUsuario(usuarios.map((u) => u.id));
+
   return {
-    usuarios,
+    usuarios: usuarios.map((usuario) => ({ ...usuario, turnos: referencias[usuario.id] ?? [] })),
     paginacion: {
       pagina,
       tamanioPagina,
@@ -358,6 +551,10 @@ async function listarUsuarios({ busqueda, rol, estado, pagina, tamanioPagina }) 
       totalPaginas: Math.ceil(total / tamanioPagina),
     },
   };
+}
+
+async function listarCatalogosUsuario() {
+  return usuarioRepository.listarCatalogosUsuario();
 }
 
 // Genera un código nuevo para un usuario que quedó pendiente de verificación
@@ -392,6 +589,27 @@ async function reenviarCodigoVerificacion(email) {
   }
 }
 
+// Columnas de la exportación: los datos mínimos, sin cédula ni fecha de nacimiento.
+const COLUMNAS_EXPORTACION = [
+  { titulo: 'Nombre', valor: (u) => u.nombre },
+  { titulo: 'Apellido', valor: (u) => u.apellido },
+  { titulo: 'Email', valor: (u) => u.email },
+  { titulo: 'Rol', valor: (u) => u.rol },
+  { titulo: 'Turno', valor: (u) => u.turnos.join(', ') },
+  { titulo: 'Estado', valor: (u) => u.estado },
+  { titulo: 'Fecha de alta', valor: (u) => u.fechaAlta },
+];
+
+// CSV con todos los usuarios que cumplen los filtros del listado.
+async function exportarUsuarios(filtros) {
+  const usuarios = await usuarioRepository.listarParaExportar(filtros);
+  const referencias = await turnoRepository.referenciasPorUsuario(usuarios.map((u) => u.id));
+  return generarCsv(
+    COLUMNAS_EXPORTACION,
+    usuarios.map((usuario) => ({ ...usuario, turnos: referencias[usuario.id] ?? [] })),
+  );
+}
+
 module.exports = {
   cambiarEstadoPorAdmin,
   crearUsuarioPorAdmin,
@@ -400,6 +618,8 @@ module.exports = {
   obtenerUsuarioPorAdmin,
   generarPasswordTemporal,
   listarUsuarios,
+  exportarUsuarios,
+  listarCatalogosUsuario,
   solicitarCambioEmailPorAdmin,
   reenviarCodigoVerificacion,
   restablecerPasswordPorAdmin,

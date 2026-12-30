@@ -71,7 +71,7 @@ describe('requerirRol (RF8)', () => {
   });
 
   test('403 para un rol no autorizado', async () => {
-    const res = await request(appConRol('alumno')).get('/admin');
+    const res = await request(appConRol('estudiante')).get('/admin');
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('SIN_PERMISO');
   });
@@ -79,5 +79,17 @@ describe('requerirRol (RF8)', () => {
   test('401 si no hay sesión', async () => {
     const res = await request(appConRol(null)).get('/admin');
     expect(res.status).toBe(401);
+  });
+});
+
+describe('cuerpo que no es un JSON válido', () => {
+  test('responde 400 JSON_INVALIDO (no 500)', async () => {
+    const res = await request(app)
+      .post('/api/v1/usuarios/alta')
+      .set('Content-Type', 'application/json')
+      .send('{ "nombre": "Ana", "turnos": [, ] }');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('JSON_INVALIDO');
   });
 });

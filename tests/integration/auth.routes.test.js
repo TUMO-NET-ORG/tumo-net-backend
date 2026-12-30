@@ -2,6 +2,7 @@
 // controladores, servicios y middlewares reales. Solo se reemplazan la base
 // de datos (repositorios) y el envío de correos.
 jest.mock('../../src/server/v1/repositories/auth.repository');
+jest.mock('../../src/server/v1/repositories/turno.repository');
 jest.mock('../../src/server/v1/repositories/usuario.repository');
 jest.mock('../../src/server/v1/services/mail.service');
 
@@ -12,6 +13,13 @@ const app = require('../../src/app');
 const authRepository = require('../../src/server/v1/repositories/auth.repository');
 const usuarioRepository = require('../../src/server/v1/repositories/usuario.repository');
 const mailService = require('../../src/server/v1/services/mail.service');
+
+
+const turnoRepositoryMock = require('../../src/server/v1/repositories/turno.repository');
+beforeEach(() => {
+  turnoRepositoryMock.buscarIdsExistentes.mockImplementation(async (ids) => ids);
+  turnoRepositoryMock.listarDeUsuario.mockResolvedValue([]);
+});
 
 const PASSWORD = 'Contrasena123';
 let passwordHash;
@@ -31,7 +39,7 @@ function usuarioBD(cambios = {}) {
     passwordVersion: 0,
     intentosFallidos: 0,
     bloqueadoHasta: null,
-    rol: 'alumno',
+    rol: 'estudiante',
     estado: 'activo',
     ...cambios,
   };
@@ -67,7 +75,7 @@ describe('POST /api/v1/auth/login', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.token).toEqual(expect.any(String));
-    expect(res.body.usuario).toMatchObject({ email: 'ana@tumo.world', rol: 'alumno' });
+    expect(res.body.usuario).toMatchObject({ email: 'ana@tumo.world', rol: 'estudiante' });
     expect(res.body.usuario).not.toHaveProperty('passwordHash');
   });
 
@@ -141,7 +149,7 @@ describe('rutas protegidas (RF7)', () => {
       nombre: 'Ana',
       apellido: 'Pérez',
       email: 'ana@tumo.world',
-      rol: 'alumno',
+      rol: 'estudiante',
       estado: 'activo',
       debeCambiarPassword: false,
     });
@@ -184,6 +192,23 @@ describe('POST /api/v1/auth/forgot-password', () => {
 
     expect(res.status).toBe(202);
     expect(mailService.enviarEnlaceRecuperacion).toHaveBeenCalled();
+  });
+
+  test('202 y reenvía la invitación si la cuenta sigue pendiente', async () => {
+    authRepository.buscarPorEmail.mockResolvedValue(usuarioBD({ estado: 'pendiente_verificacion' }));
+    authRepository.renovarInvitacion.mockResolvedValue(true);
+
+    const res = await request(app)
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: 'ana@tumo.world' });
+
+    expect(res.status).toBe(202);
+    expect(mailService.enviarEnlaceAccion).toHaveBeenCalledWith(
+      'ana@tumo.world',
+      expect.any(String),
+      'invitacion',
+    );
+    expect(mailService.enviarEnlaceRecuperacion).not.toHaveBeenCalled();
   });
 
   test('misma respuesta 202 si el email no existe', async () => {
@@ -253,14 +278,26 @@ describe('registro: POST /api/v1/usuarios/alta (CU05 2.a / 2.b)', () => {
     password: 'Contrasena123',
     aceptaTerminos: true,
     versionTerminos: '1.0',
+    turnoId: 1,
   };
+
+  test('400 si no elige un turno', async () => {
+    const sinTurno = { ...datos };
+    delete sinTurno.turnoId;
+
+    const res = await request(app).post('/api/v1/usuarios/alta').send(sinTurno);
+
+    expect(res.status).toBe(400);
+    expect(res.body.detalles.map((d) => d.campo)).toContain('turnoId');
+    expect(usuarioRepository.crearConVerificacion).not.toHaveBeenCalled();
+  });
 
   test('202: crea el usuario pendiente de verificación y envía el código', async () => {
     usuarioRepository.buscarIdsPorCodigo.mockResolvedValue({ id_rol: 2, id_estado: 4 });
     usuarioRepository.crearConVerificacion.mockResolvedValue({
       id: 7,
       email: 'ana@tumo.world',
-      rol: 'alumno',
+      rol: 'estudiante',
       estado: 'pendiente_verificacion',
     });
 

@@ -3,24 +3,8 @@ const { emailSchema } = require('./email.validator');
 const { passwordSchema } = require('./password.validator');
 const { cedulaSchema } = require('./cedula.validator'); 
 
-// Roles definidos en RNF12 (deben coincidir con la tabla `roles`).
-const ROLES = ['administrador', 'alumno', 'staff', 'tutor'];
-
-// Estados de usuario (deben coincidir con la tabla `estado_usuario`).
-const ESTADOS = [
-  'activo',
-  'inactivo',
-  'suspendido',
-  'pendiente_verificacion',
-  'dado_de_baja',
-];
-
-// CU01 (flujo 3.b): estados que el administrador puede asignar. La baja es
-// lógica (`dado_de_baja`): el registro nunca se borra, así que sus datos,
-// publicaciones y comentarios se conservan. Solo `activo` puede iniciar
-// sesión; los listados de la comunidad deben mostrar únicamente usuarios
-// activos.
-const ESTADOS_ADMINISTRABLES = ['activo', 'inactivo', 'suspendido', 'dado_de_baja'];
+// Los valores válidos se leen de las tablas roles y estado_usuario.
+// La base comprueba que el código exista al crear, editar o cambiar estados.
 
 function fechaActualLocal() {
   const hoy = new Date();
@@ -55,8 +39,20 @@ const datosPersonales = {
   urlPortfolio: Joi.string().trim().uri().max(500).allow(null).optional(),
 };
 
+// CU18: ids de turnos. Un estudiante tiene exactamente uno y un trabajador
+// ninguno; esa regla depende del rol y la controla el servicio.
+const listaTurnos = Joi.array()
+  .items(Joi.number().integer().positive())
+  .unique()
+  .messages({ 'array.unique': 'Hay un turno repetido' });
+
 const altaUsuarioSchema = Joi.object({
   ...datosPersonales,
+  // El autorregistro crea siempre un estudiante: elige un solo turno.
+  turnoId: Joi.number().integer().positive().required().messages({
+    'any.required': 'Elegí un turno',
+    'number.base': 'Elegí un turno',
+  }),
   aceptaTerminos: Joi.valid(true)
     .required()
     .messages({
@@ -75,12 +71,8 @@ const altaUsuarioAdminSchema = Joi.object({
   fechaNacimiento: datosPersonales.fechaNacimiento,
   fotoUrl: datosPersonales.fotoUrl,
   urlPortfolio: datosPersonales.urlPortfolio,
-  rol: Joi.string()
-    .valid(...ROLES)
-    .required()
-    .messages({
-      'any.only': `El rol debe ser uno de: ${ROLES.join(', ')}`,
-    }),
+  rol: Joi.string().trim().max(30).required(),
+  turnos: listaTurnos.default([]),
 });
 
 // CU01 (RF1): edición por el administrador. Body parcial (al menos un campo).
@@ -96,6 +88,8 @@ const editarUsuarioSchema = altaUsuarioAdminSchema
     password: Joi.forbidden().messages({
       'any.unknown': 'La contraseña no se puede modificar por esta vía',
     }),
+    // Sin default: si no viene, los turnos no se tocan.
+    turnos: listaTurnos,
   })
   .min(1)
   .messages({
@@ -109,38 +103,41 @@ const idUsuarioSchema = Joi.number().integer().positive().required().messages({
 });
 
 // CU01 (flujo principal, paso 2): filtros y paginación del listado.
-const listarUsuariosSchema = Joi.object({
+const filtrosUsuarios = {
   busqueda: Joi.string().trim().max(100).allow(''),
-  rol: Joi.string()
-    .valid(...ROLES)
-    .messages({ 'any.only': `El rol debe ser uno de: ${ROLES.join(', ')}` }),
-  estado: Joi.string()
-    .valid(...ESTADOS)
-    .messages({
-      'any.only': `El estado debe ser uno de: ${ESTADOS.join(', ')}`,
-    }),
+  rol: Joi.string().trim().max(30).allow(''),
+  estado: Joi.string().trim().max(30).allow(''),
+  // CU18: ids de turnos separados por coma (?turnos=1,2). Devuelve los usuarios
+  // que están en al menos uno de esos turnos.
+  turnos: Joi.string()
+    .trim()
+    .empty('')
+    .pattern(/^\d+(,\d+)*$/)
+    .messages({ 'string.pattern.base': 'Los turnos tienen que ser ids separados por coma' })
+    .custom((valor) => [...new Set(valor.split(',').map(Number))])
+    .default([]),
+};
+
+const listarUsuariosSchema = Joi.object({
+  ...filtrosUsuarios,
   pagina: Joi.number().integer().min(1).default(1),
   tamanioPagina: Joi.number().integer().min(1).max(100).default(20),
 });
 
 const cambiarEstadoSchema = Joi.object({
-  estado: Joi.string()
-    .valid(...ESTADOS_ADMINISTRABLES)
-    .required()
-    .messages({
-      'any.only': `El estado debe ser uno de: ${ESTADOS_ADMINISTRABLES.join(', ')}`,
-      'any.required': 'Indicá el estado',
-    }),
+  estado: Joi.string().trim().max(30).required()
+    .messages({ 'any.required': 'Indicá el estado' }),
 });
 
+// Exportación: los mismos filtros que el listado, sin paginación.
+const exportarUsuariosSchema = Joi.object(filtrosUsuarios);
+
 module.exports = {
-  ESTADOS,
-  ESTADOS_ADMINISTRABLES,
+  exportarUsuariosSchema,
   cambiarEstadoSchema,
   listarUsuariosSchema,
   altaUsuarioSchema,
   altaUsuarioAdminSchema,
   editarUsuarioSchema,
   idUsuarioSchema,
-  ROLES,
 };

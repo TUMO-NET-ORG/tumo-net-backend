@@ -7,13 +7,15 @@ const {
   crearGrupo,
   editarGrupo,
   borrarGrupo,
+  editarResponsablesDeTurno,
+  listarPersonasDelGrupo,
 } = require('../../src/server/v1/services/grupo.service');
 
 const USUARIOS = [
   { id: 1, rol: 'administrador', estado: 'activo' },
   { id: 2, rol: 'tutor', estado: 'activo' },
-  { id: 3, rol: 'alumno', estado: 'activo' },
-  { id: 4, rol: 'alumno', estado: 'dado_de_baja' },
+  { id: 3, rol: 'estudiante', estado: 'activo' },
+  { id: 4, rol: 'estudiante', estado: 'dado_de_baja' },
   { id: 5, rol: 'staff', estado: 'dado_de_baja' },
 ];
 
@@ -118,7 +120,7 @@ describe('crearGrupo', () => {
 
 const ADMIN = { id: 1, rol: 'administrador' };
 const TUTOR = { id: 2, rol: 'tutor' };
-const ALUMNO = { id: 3, rol: 'alumno' };
+const ESTUDIANTE = { id: 3, rol: 'estudiante' };
 const GRUPO = { id: 10, nombre: 'Taller de robótica', descripcion: 'Turno mañana' };
 
 function mockUsuarios() {
@@ -130,22 +132,60 @@ function mockUsuarios() {
 describe('listarGrupos', () => {
   beforeEach(() => {
     grupoRepository.listar.mockResolvedValue({ grupos: [GRUPO], total: 45 });
+    grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue([]);
   });
 
-  test('un administrador ve todos los grupos', async () => {
-    await listarGrupos({ pagina: 1, limite: 20 }, ADMIN);
+  test('un administrador puede gestionar todos los grupos que ve', async () => {
+    const { grupos } = await listarGrupos({ pagina: 1, limite: 20 }, ADMIN);
+
+    expect(grupos[0].puedeGestionar).toBe(true);
+    expect(grupoRepository.buscarGruposDondeEsResponsable).not.toHaveBeenCalled();
+  });
+
+  test('un tutor solo puede gestionar los grupos donde es responsable', async () => {
+    grupoRepository.listar.mockResolvedValue({ grupos: [GRUPO, { ...GRUPO, id: 11 }], total: 2 });
+    grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue([{ id: 11, nombre: 'Otro' }]);
+
+    const { grupos } = await listarGrupos({ pagina: 1, limite: 20 }, TUTOR);
+
+    expect(grupoRepository.buscarGruposDondeEsResponsable).toHaveBeenCalledWith(TUTOR.id);
+    expect(grupos.map((g) => [g.id, g.puedeGestionar])).toEqual([[10, false], [11, true]]);
+  });
+
+  test.each([ADMIN, { id: 100, rol: 'superadmin' }])('un $rol ve todos los grupos', async (usuario) => {
+    await listarGrupos({ pagina: 1, limite: 20 }, usuario);
 
     expect(grupoRepository.listar).toHaveBeenCalledWith(
       expect.objectContaining({ soloDelUsuario: null }),
     );
   });
 
-  test.each([TUTOR, ALUMNO])('un $rol solo ve los grupos donde está', async (usuario) => {
-    await listarGrupos({ pagina: 1, limite: 20 }, usuario);
+  test.each([TUTOR, { id: 5, rol: 'staff' }, { id: 6, rol: 'lider_taller' }])(
+    'un $rol (trabajador) ve todos los grupos',
+    async (usuario) => {
+      await listarGrupos({ pagina: 1, limite: 20 }, usuario);
+
+      expect(grupoRepository.listar).toHaveBeenCalledWith(
+        expect.objectContaining({ soloDelUsuario: null }),
+      );
+    },
+  );
+
+  test('un estudiante solo ve los grupos donde está', async () => {
+    await listarGrupos({ pagina: 1, limite: 20 }, ESTUDIANTE);
 
     expect(grupoRepository.listar).toHaveBeenCalledWith(
-      expect.objectContaining({ soloDelUsuario: usuario.id }),
+      expect.objectContaining({ soloDelUsuario: ESTUDIANTE.id }),
     );
+  });
+
+  test('un tutor responsable de un grupo de turno no lo puede gestionar (solo un admin)', async () => {
+    grupoRepository.listar.mockResolvedValue({ grupos: [{ ...GRUPO, tipo: 'turno' }], total: 1 });
+    grupoRepository.buscarGruposDondeEsResponsable.mockResolvedValue([{ id: 10 }]);
+
+    const { grupos } = await listarGrupos({ pagina: 1, limite: 20 }, TUTOR);
+
+    expect(grupos[0].puedeGestionar).toBe(false);
   });
 
   test('calcula el offset y la paginación', async () => {
@@ -158,7 +198,7 @@ describe('listarGrupos', () => {
       offset: 40,
     });
     expect(resultado).toEqual({
-      grupos: [GRUPO],
+      grupos: [{ ...GRUPO, puedeGestionar: true }],
       paginacion: { pagina: 3, limite: 20, total: 45, totalPaginas: 3 },
     });
   });
@@ -178,22 +218,22 @@ describe('obtenerGrupo', () => {
     grupoRepository.esIntegrante.mockResolvedValue(true);
     grupoRepository.buscarIntegrantes.mockResolvedValue([
       { id: 2, nombre: 'Ana', apellido: 'Tutor', rol: 'tutor', es_responsable: 1 },
-      { id: 3, nombre: 'Beto', apellido: 'Alumno', rol: 'alumno', es_responsable: 0 },
+      { id: 3, nombre: 'Beto', apellido: 'Estudiante', rol: 'estudiante', es_responsable: 0 },
     ]);
   });
 
   test('separa responsables e integrantes y saca la marca es_responsable', async () => {
-    const grupo = await obtenerGrupo(10, ALUMNO);
+    const grupo = await obtenerGrupo(10, ESTUDIANTE);
 
     expect(grupo).toEqual({
       ...GRUPO,
       responsables: [{ id: 2, nombre: 'Ana', apellido: 'Tutor', rol: 'tutor' }],
-      integrantes: [{ id: 3, nombre: 'Beto', apellido: 'Alumno', rol: 'alumno' }],
+      integrantes: [{ id: 3, nombre: 'Beto', apellido: 'Estudiante', rol: 'estudiante' }],
     });
   });
 
-  test('un administrador ve cualquier grupo sin ser integrante', async () => {
-    await obtenerGrupo(10, ADMIN);
+  test.each([ADMIN, TUTOR, { id: 5, rol: 'staff' }])('un $rol ve cualquier grupo sin ser integrante', async (usuario) => {
+    await obtenerGrupo(10, usuario);
 
     expect(grupoRepository.esIntegrante).not.toHaveBeenCalled();
   });
@@ -201,7 +241,7 @@ describe('obtenerGrupo', () => {
   test('responde 403 si el usuario no está en el grupo', async () => {
     grupoRepository.esIntegrante.mockResolvedValue(false);
 
-    await expect(obtenerGrupo(10, ALUMNO)).rejects.toMatchObject({
+    await expect(obtenerGrupo(10, ESTUDIANTE)).rejects.toMatchObject({
       statusCode: 403,
       code: 'SIN_PERMISO_GRUPO',
     });
@@ -245,8 +285,8 @@ describe('editarGrupo', () => {
     });
   });
 
-  test('un administrador edita cualquier grupo sin ser responsable', async () => {
-    await editarGrupo(10, datosGrupo(), ADMIN);
+  test.each([ADMIN, { id: 100, rol: 'superadmin' }])('un $rol edita cualquier grupo sin ser responsable', async (usuario) => {
+    await editarGrupo(10, datosGrupo(), usuario);
 
     expect(grupoRepository.esResponsable).not.toHaveBeenCalled();
     expect(grupoRepository.actualizar).toHaveBeenCalled();
@@ -283,7 +323,7 @@ describe('editarGrupo', () => {
 
   test.each([
     ['un usuario inexistente', { integrantes: [99] }, 'USUARIOS_INEXISTENTES'],
-    ['un alumno como responsable', { responsables: [3], integrantes: [] }, 'RESPONSABLE_ROL_INVALIDO'],
+    ['un estudiante como responsable', { responsables: [3], integrantes: [] }, 'RESPONSABLE_ROL_INVALIDO'],
   ])('aplica las mismas reglas que al crear: rechaza %s', async (_caso, cambios, codigo) => {
     await expect(editarGrupo(10, datosGrupo(cambios), ADMIN)).rejects.toMatchObject({
       statusCode: 400,
@@ -387,6 +427,167 @@ describe('borrarGrupo', () => {
     await expect(borrarGrupo(10, ADMIN)).rejects.toMatchObject({
       statusCode: 404,
       code: 'GRUPO_NO_ENCONTRADO',
+    });
+  });
+});
+
+describe('grupos de turno (CU18)', () => {
+  const GRUPO_TURNO = { id: 20, nombre: 'Turno G1 - Martes y jueves de 17 a 19', tipo: 'turno', turnoId: 7 };
+  // Responsables automáticos (tutor y líder), un staff y un estudiante.
+  const USUARIOS_TURNO = [
+    { id: 2, rol: 'tutor', estado: 'activo' },
+    { id: 4, rol: 'lider_taller', estado: 'activo' },
+    { id: 6, rol: 'staff', estado: 'activo' },
+    { id: 3, rol: 'estudiante', estado: 'activo' },
+    { id: 9, rol: 'staff', estado: 'dado_de_baja' },
+  ];
+
+  const SUPERADMIN = { id: 100, rol: 'superadmin' };
+
+  beforeEach(() => {
+    grupoRepository.buscarPorId.mockResolvedValue(GRUPO_TURNO);
+    grupoRepository.buscarIntegrantes.mockResolvedValue([]);
+    grupoRepository.actualizarResponsablesDeTurno.mockResolvedValue(true);
+    grupoRepository.buscarUsuariosConRol.mockImplementation(async (ids) =>
+      USUARIOS_TURNO.filter((u) => ids.includes(u.id)),
+    );
+  });
+
+  test('no se pueden borrar: 400 GRUPO_DE_TURNO', async () => {
+    await expect(borrarGrupo(20, ADMIN)).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'GRUPO_DE_TURNO',
+    });
+    expect(grupoRepository.darDeBaja).not.toHaveBeenCalled();
+  });
+
+  test('no se editan con la edición completa: 400 GRUPO_DE_TURNO', async () => {
+    await expect(editarGrupo(20, datosGrupo(), ADMIN)).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'GRUPO_DE_TURNO',
+    });
+    expect(grupoRepository.actualizar).not.toHaveBeenCalled();
+  });
+
+  test('el superadmin suma un staff como responsable extra (tutores y líderes son automáticos)', async () => {
+    const grupo = await editarResponsablesDeTurno(20, [2, 4, 6], SUPERADMIN);
+
+    // Solo se guardan los extras: tutores y líderes los maneja el sistema.
+    expect(grupoRepository.actualizarResponsablesDeTurno).toHaveBeenCalledWith(20, [6]);
+    expect(grupo.tipo).toBe('turno');
+  });
+
+  test('sin extras deja solo a los automáticos', async () => {
+    await editarResponsablesDeTurno(20, [2, 4], { id: 100, rol: 'superadmin' });
+
+    expect(grupoRepository.actualizarResponsablesDeTurno).toHaveBeenCalledWith(20, []);
+  });
+
+  test.each([
+    ['un estudiante', 3],
+    ['alguien dado de baja', 9],
+    ['alguien que no existe', 99],
+  ])('%s no puede ser responsable: 400 RESPONSABLE_INVALIDO', async (_caso, id) => {
+    await expect(editarResponsablesDeTurno(20, [2, id], SUPERADMIN)).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'RESPONSABLE_INVALIDO',
+    });
+    expect(grupoRepository.actualizarResponsablesDeTurno).not.toHaveBeenCalled();
+  });
+
+  test.each([ADMIN, TUTOR, { id: 5, rol: 'staff' }])('un $rol no puede cambiar responsables de un grupo de turno: 403', async (usuario) => {
+    grupoRepository.esResponsable.mockResolvedValue(true);
+
+    await expect(editarResponsablesDeTurno(20, [2, 6], usuario)).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'SIN_PERMISO_GRUPO',
+    });
+    expect(grupoRepository.actualizarResponsablesDeTurno).not.toHaveBeenCalled();
+  });
+
+  test('en un grupo personalizado no se usa esta edición: 400 NO_ES_GRUPO_DE_TURNO', async () => {
+    grupoRepository.buscarPorId.mockResolvedValue({ ...GRUPO, tipo: 'personalizado' });
+
+    await expect(editarResponsablesDeTurno(10, [2], ADMIN)).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'NO_ES_GRUPO_DE_TURNO',
+    });
+  });
+
+  test('si el grupo desapareció mientras se editaba: 404', async () => {
+    grupoRepository.actualizarResponsablesDeTurno.mockResolvedValue(false);
+
+    await expect(editarResponsablesDeTurno(20, [2, 6], SUPERADMIN)).rejects.toMatchObject({
+      statusCode: 404,
+      code: 'GRUPO_NO_ENCONTRADO',
+    });
+  });
+});
+
+
+describe('listarPersonasDelGrupo (pantalla de detalle)', () => {
+  beforeEach(() => {
+    grupoRepository.buscarPorId.mockResolvedValue(GRUPO);
+    grupoRepository.listarPersonas.mockResolvedValue({ personas: [{ id: 2 }], total: 45 });
+  });
+
+  test('calcula el offset y la paginación', async () => {
+    const resultado = await listarPersonasDelGrupo(10, { pagina: 3, limite: 20, buscar: 'ana' }, ADMIN);
+
+    expect(grupoRepository.listarPersonas).toHaveBeenCalledWith({
+      grupoId: 10, buscar: 'ana', limite: 20, offset: 40,
+    });
+    expect(resultado.paginacion).toEqual({ pagina: 3, limite: 20, total: 45, totalPaginas: 3 });
+  });
+
+  test('un integrante (no responsable) ve el detalle pero no puede gestionarlo', async () => {
+    grupoRepository.esIntegrante.mockResolvedValue(true);
+    grupoRepository.esResponsable.mockResolvedValue(false);
+
+    const { grupo } = await listarPersonasDelGrupo(10, { pagina: 1, limite: 20 }, TUTOR);
+
+    expect(grupo.puedeGestionar).toBe(false);
+  });
+
+  test('un estudiante del grupo ve a las personas, pero sin sus emails', async () => {
+    grupoRepository.esIntegrante.mockResolvedValue(true);
+    grupoRepository.listarPersonas.mockResolvedValue({
+      personas: [{ id: 2, nombre: 'Ana', email: 'ana@tumo.world', esResponsable: true }],
+      total: 1,
+    });
+
+    const { personas, grupo } = await listarPersonasDelGrupo(10, { pagina: 1, limite: 20 }, ESTUDIANTE);
+
+    expect(personas).toEqual([{ id: 2, nombre: 'Ana', esResponsable: true }]);
+    expect(grupo.puedeGestionar).toBe(false);
+  });
+
+  test('un trabajador sí ve los emails', async () => {
+    grupoRepository.listarPersonas.mockResolvedValue({
+      personas: [{ id: 2, nombre: 'Ana', email: 'ana@tumo.world', esResponsable: true }],
+      total: 1,
+    });
+
+    const { personas } = await listarPersonasDelGrupo(10, { pagina: 1, limite: 20 }, TUTOR);
+
+    expect(personas[0].email).toBe('ana@tumo.world');
+  });
+
+  test('un estudiante que no está en el grupo no lo puede ver: 403', async () => {
+    grupoRepository.esIntegrante.mockResolvedValue(false);
+
+    await expect(listarPersonasDelGrupo(10, { pagina: 1, limite: 20 }, ESTUDIANTE)).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'SIN_PERMISO_GRUPO',
+    });
+    expect(grupoRepository.listarPersonas).not.toHaveBeenCalled();
+  });
+
+  test('si el grupo no existe: 404', async () => {
+    grupoRepository.buscarPorId.mockResolvedValue(null);
+
+    await expect(listarPersonasDelGrupo(99, { pagina: 1, limite: 20 }, ADMIN)).rejects.toMatchObject({
+      statusCode: 404,
     });
   });
 });
