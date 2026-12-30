@@ -19,6 +19,12 @@ const {
   listarPersonasDelGrupo: listarPersonasDelGrupoService,
 } = require('../services/grupo.service');
 const { responderDatosInvalidos } = require('../utils/respuesta');
+const grupoImportacionService = require('../services/grupoImportacion.service');
+const AppError = require('../errors/AppError');
+
+function obtenerOperacionImportacion(req) {
+  return req.query?.operacion || req.body?.operacion || 'agregar';
+}
 
 // GET /api/v1/grupos?pagina=1&limite=20&buscar=texto
 async function listarGrupos(req, res) {
@@ -146,6 +152,28 @@ async function borrarGrupo(req, res) {
   return res.status(204).send(); 
 }
 
+async function previsualizarImportacion(req, res) {
+  if (!req.file) {
+    throw new AppError(400, 'Tenés que seleccionar un archivo XLSX', 'ARCHIVO_REQUERIDO');
+  }
+  const operacion = obtenerOperacionImportacion(req);
+  const preview = await grupoImportacionService.previsualizarArchivo(req.file.buffer, operacion);
+  return res.status(200).json({ preview });
+}
+
+async function importarGrupos(req, res) {
+  if (!req.file) {
+    throw new AppError(400, 'Tenés que seleccionar un archivo XLSX', 'ARCHIVO_REQUERIDO');
+  }
+  const operacion = obtenerOperacionImportacion(req);
+  const importacion = await grupoImportacionService.importarArchivo(
+    req.file.buffer,
+    req.usuario.id,
+    operacion,
+  );
+  return res.status(200).json({ importacion });
+}
+
 module.exports = {
   listarGrupos,
   listarMisGrupos,
@@ -156,4 +184,6 @@ module.exports = {
   editarResponsables,
   listarPersonas,
   borrarGrupo,
+  previsualizarImportacion,
+  importarGrupos,
 };

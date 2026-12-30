@@ -6,6 +6,7 @@ jest.mock('../../src/server/v1/repositories/grupo.repository');
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
+const ExcelJS = require('exceljs');
 const app = require('../../src/app');
 const authRepository = require('../../src/server/v1/repositories/auth.repository');
 const grupoRepository = require('../../src/server/v1/repositories/grupo.repository');
@@ -46,6 +47,33 @@ function cuerpo(cambios = {}) {
 
 function crearGrupoComo(rol, datos = cuerpo()) {
   return request(app).post(URL).set('Authorization', `Bearer ${sesion(rol)}`).send(datos);
+}
+
+async function archivoGrupos({ grupos, integrantes }) {
+  const workbook = new ExcelJS.Workbook();
+  const hojaGrupos = workbook.addWorksheet('Grupos');
+  hojaGrupos.addRow(['nombre', 'descripcion']);
+  grupos.forEach((grupo) => hojaGrupos.addRow(grupo));
+  const hojaIntegrantes = workbook.addWorksheet('Integrantes');
+  hojaIntegrantes.addRow(['nombre_grupo', 'email', 'tipo']);
+  integrantes.forEach((integrante) => hojaIntegrantes.addRow(integrante));
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+async function archivoDesvincular(integrantes) {
+  const workbook = new ExcelJS.Workbook();
+  const hoja = workbook.addWorksheet('Integrantes');
+  hoja.addRow(['nombre_grupo', 'email']);
+  integrantes.forEach((integrante) => hoja.addRow(integrante));
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+async function archivoTraslados(traslados) {
+  const workbook = new ExcelJS.Workbook();
+  const hoja = workbook.addWorksheet('Traslados');
+  hoja.addRow(['grupo_origen', 'grupo_destino', 'email', 'tipo_destino']);
+  traslados.forEach((traslado) => hoja.addRow(traslado));
+  return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
 describe('POST /api/v1/grupos', () => {
@@ -178,6 +206,331 @@ describe('POST /api/v1/grupos', () => {
 
     expect(res.status).toBe(409);
     expect(res.body.error).toBe('GRUPO_YA_EXISTE');
+  });
+});
+
+describe('POST /api/v1/grupos/importar', () => {
+  const archivoValido = () => archivoGrupos({
+    grupos: [['Taller de robótica', 'Turno mañana']],
+    integrantes: [
+      ['Taller de robótica', 'tutor@tumo.uy', 'responsable'],
+      ['Taller de robótica', 'estudiante@tumo.uy', 'integrante'],
+    ],
+  });
+
+  beforeEach(() => {
+    grupoRepository.buscarUsuariosPorEmails.mockResolvedValue([
+      { id: 2, email: 'tutor@tumo.uy', rol: 'tutor', estado: 'activo' },
+      { id: 3, email: 'estudiante@tumo.uy', rol: 'estudiante', estado: 'activo' },
+    ]);
+    grupoRepository.buscarGruposPorNombres.mockResolvedValue([]);
+    grupoRepository.buscarGruposConResponsables.mockResolvedValue([]);
+    grupoRepository.buscarMembresias.mockResolvedValue([]);
+    grupoRepository.importarGrupos.mockResolvedValue({
+      gruposNuevos: 1,
+      gruposExistentes: 0,
+      integrantesNuevos: 2,
+      integrantesExistentes: 0,
+      responsablesPromovidos: 0,
+    });
+  });
+
+  test.each(['staff', 'tutor', 'estudiante'])('con rol %s responde 403', async (rol) => {
+    const res = await request(app)
+      .post(`${URL}/importar/previsualizar`)
+      .set(como(rol))
+      .attach('archivo', await archivoValido(), 'grupos.xlsx');
+
+    expect(res.status).toBe(403);
+    expect(grupoRepository.buscarUsuariosPorEmails).not.toHaveBeenCalled();
+  });
+
+  test('valida emails activos en la vista previa sin guardar cambios', async () => {
+    const res = await request(app)
+      .post(`${URL}/importar/previsualizar`)
+      .set(como('administrador'))
+      .attach('archivo', await archivoValido(), 'grupos.xlsx');
+
+    expect(res.status).toBe(200);
+    expect(res.body.preview).toEqual({
+      valido: true,
+      errores: [],
+      resumen: {
+        gruposNuevos: 1,
+        gruposExistentes: 0,
+        integrantesNuevos: 2,
+        integrantesExistentes: 0,
+        responsablesPromovidos: 0,
+        asignacionesDuplicadas: 0,
+      },
+    });
+    expect(grupoRepository.importarGrupos).not.toHaveBeenCalled();
+  });
+
+  test('informa por fila los emails inexistentes o inactivos y no permite confirmar', async () => {
+    grupoRepository.buscarUsuariosPorEmails.mockResolvedValue([
+      { id: 2, email: 'tutor@tumo.uy', rol: 'tutor', estado: 'activo' },
+      { id: 4, email: 'baja@tumo.uy', rol: 'estudiante', estado: 'dado_de_baja' },
+    ]);
+    const archivo = await archivoGrupos({
+      grupos: [['Taller de robótica', '']],
+      integrantes: [
+        ['Taller de robótica', 'tutor@tumo.uy', 'responsable'],
+        ['Taller de robótica', 'desconocido@tumo.uy', 'integrante'],
+        ['Taller de robótica', 'baja@tumo.uy', 'integrante'],
+      ],
+    });
+
+    const res = await request(app)
+      .post(`${URL}/importar/previsualizar`)
+      .set(como('superadmin'))
+      .attach('archivo', archivo, 'grupos.xlsx');
+
+    expect(res.status).toBe(200);
+    expect(res.body.preview.valido).toBe(false);
+    expect(res.body.preview.errores).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        hoja: 'Integrantes',
+        fila: 3,
+        mensaje: expect.stringContaining('no existe'),
+      }),
+      expect.objectContaining({
+        hoja: 'Integrantes',
+        fila: 4,
+        mensaje: expect.stringContaining('no está activo'),
+      }),
+    ]));
+    expect(grupoRepository.importarGrupos).not.toHaveBeenCalled();
+  });
+
+  test('informa en español cuando una fila no tiene email', async () => {
+    const archivo = await archivoGrupos({
+      grupos: [['Taller de robótica', '']],
+      integrantes: [
+        ['Taller de robótica', 'tutor@tumo.uy', 'responsable'],
+        ['Taller de robótica', '', 'integrante'],
+      ],
+    });
+
+    const res = await request(app)
+      .post(`${URL}/importar/previsualizar`)
+      .set(como('administrador'))
+      .attach('archivo', archivo, 'grupos.xlsx');
+
+    expect(res.status).toBe(200);
+    expect(res.body.preview.errores).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        hoja: 'Integrantes',
+        fila: 3,
+        mensaje: 'El email no puede estar vacío',
+      }),
+    ]));
+    expect(grupoRepository.importarGrupos).not.toHaveBeenCalled();
+  });
+
+  test('vuelve a validar los emails al confirmar y no escribe si el usuario no está activo', async () => {
+    grupoRepository.buscarUsuariosPorEmails.mockResolvedValue([
+      { id: 2, email: 'tutor@tumo.uy', rol: 'tutor', estado: 'activo' },
+      { id: 4, email: 'baja@tumo.uy', rol: 'estudiante', estado: 'dado_de_baja' },
+    ]);
+    const archivo = await archivoGrupos({
+      grupos: [['Taller de robótica', '']],
+      integrantes: [
+        ['Taller de robótica', 'tutor@tumo.uy', 'responsable'],
+        ['Taller de robótica', 'baja@tumo.uy', 'integrante'],
+      ],
+    });
+
+    const res = await request(app)
+      .post(`${URL}/importar`)
+      .set(como('administrador'))
+      .attach('archivo', archivo, 'grupos.xlsx');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('IMPORTACION_INVALIDA');
+    expect(res.body.errores).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        hoja: 'Integrantes',
+        fila: 3,
+        mensaje: expect.stringContaining('no está activo'),
+      }),
+    ]));
+    expect(grupoRepository.importarGrupos).not.toHaveBeenCalled();
+  });
+
+  test('confirma una importación previamente válida', async () => {
+    const res = await request(app)
+      .post(`${URL}/importar`)
+      .set(como('superadmin', 9))
+      .attach('archivo', await archivoValido(), 'grupos.xlsx');
+
+    expect(res.status).toBe(200);
+    expect(res.body.importacion).toEqual({
+      gruposNuevos: 1,
+      gruposExistentes: 0,
+      integrantesNuevos: 2,
+      integrantesExistentes: 0,
+      responsablesPromovidos: 0,
+    });
+    expect(grupoRepository.importarGrupos).toHaveBeenCalledWith(expect.objectContaining({
+      creadoPor: 9,
+      grupos: [expect.objectContaining({ nombre: 'Taller de robótica', existenteId: null })],
+      asignaciones: expect.arrayContaining([
+        expect.objectContaining({ email: 'tutor@tumo.uy', usuarioId: 2, tipo: 'responsable' }),
+        expect.objectContaining({ email: 'estudiante@tumo.uy', usuarioId: 3, tipo: 'integrante' }),
+      ]),
+    }));
+  });
+
+  test('rechaza un archivo que no sea xlsx', async () => {
+    const res = await request(app)
+      .post(`${URL}/importar/previsualizar`)
+      .set(como('administrador'))
+      .attach('archivo', Buffer.from('contenido'), 'grupos.csv');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('SOLO_XLSX');
+    expect(grupoRepository.buscarUsuariosPorEmails).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/v1/grupos/importar con operaciones de membresía', () => {
+  beforeEach(() => {
+    grupoRepository.buscarGruposPorNombres.mockResolvedValue([
+      { id: 10, nombre: 'Ciencias', tipo: 'personalizado', activo: 1 },
+      { id: 11, nombre: 'Robótica', tipo: 'personalizado', activo: 1 },
+    ]);
+  });
+
+  test('previsualiza desvincular usuarios existentes aunque estén inactivos', async () => {
+    grupoRepository.buscarUsuariosPorEmails.mockResolvedValue([
+      { id: 3, email: 'estudiante@tumo.uy', rol: 'estudiante', estado: 'dado_de_baja' },
+    ]);
+    grupoRepository.buscarMembresias.mockResolvedValue([
+      { grupo_id: 10, usuario_id: 3, es_responsable: 0 },
+    ]);
+    grupoRepository.buscarResponsablesPorGrupos.mockResolvedValue([
+      { grupo_id: 10, usuario_id: 2 },
+    ]);
+
+    const res = await request(app)
+      .post(`${URL}/importar/previsualizar`)
+      .set(como('administrador'))
+      .query({ operacion: 'desvincular' })
+      .attach('archivo', await archivoDesvincular([
+        ['Ciencias', 'estudiante@tumo.uy'],
+      ]), 'desvincular.xlsx');
+
+    expect(res.status).toBe(200);
+    expect(res.body.preview).toEqual({
+      valido: true,
+      errores: [],
+      resumen: {
+        integrantesDesvinculados: 1,
+        integrantesYaDesvinculados: 0,
+        filasDuplicadas: 0,
+      },
+    });
+    expect(grupoRepository.desvincularIntegrantes).not.toHaveBeenCalled();
+  });
+
+  test('no permite desvincular al último responsable de un grupo', async () => {
+    grupoRepository.buscarUsuariosPorEmails.mockResolvedValue([
+      { id: 2, email: 'tutor@tumo.uy', rol: 'tutor', estado: 'activo' },
+    ]);
+    grupoRepository.buscarMembresias.mockResolvedValue([
+      { grupo_id: 10, usuario_id: 2, es_responsable: 1 },
+    ]);
+    grupoRepository.buscarResponsablesPorGrupos.mockResolvedValue([
+      { grupo_id: 10, usuario_id: 2 },
+    ]);
+
+    const res = await request(app)
+      .post(`${URL}/importar/previsualizar`)
+      .set(como('superadmin'))
+      .query({ operacion: 'desvincular' })
+      .attach('archivo', await archivoDesvincular([
+        ['Ciencias', 'tutor@tumo.uy'],
+      ]), 'desvincular.xlsx');
+
+    expect(res.status).toBe(200);
+    expect(res.body.preview.valido).toBe(false);
+    expect(res.body.preview.errores[0].mensaje).toContain('sin un responsable');
+  });
+
+  test('previsualiza y confirma un traslado con la operación elegida', async () => {
+    grupoRepository.buscarUsuariosPorEmails.mockResolvedValue([
+      { id: 3, email: 'estudiante@tumo.uy', rol: 'estudiante', estado: 'activo' },
+    ]);
+    grupoRepository.buscarMembresias.mockResolvedValue([
+      { grupo_id: 10, usuario_id: 3, es_responsable: 0 },
+    ]);
+    grupoRepository.buscarResponsablesPorGrupos.mockResolvedValue([
+      { grupo_id: 10, usuario_id: 2 },
+      { grupo_id: 11, usuario_id: 4 },
+    ]);
+    grupoRepository.trasladarIntegrantes.mockResolvedValue({
+      integrantesTrasladados: 1,
+      integrantesAgregados: 1,
+      integrantesYaEnDestino: 0,
+      responsablesPromovidos: 0,
+    });
+    const archivo = await archivoTraslados([
+      ['Ciencias', 'Robótica', 'estudiante@tumo.uy', 'integrante'],
+    ]);
+
+    const preview = await request(app)
+      .post(`${URL}/importar/previsualizar`)
+      .set(como('administrador'))
+      .query({ operacion: 'trasladar' })
+      .attach('archivo', archivo, 'trasladar.xlsx');
+
+    expect(preview.status).toBe(200);
+    expect(preview.body.preview).toEqual({
+      valido: true,
+      errores: [],
+      resumen: {
+        integrantesTrasladados: 1,
+        integrantesAgregados: 1,
+        integrantesYaEnDestino: 0,
+        responsablesPromovidos: 0,
+      },
+    });
+
+    const confirmado = await request(app)
+      .post(`${URL}/importar`)
+      .set(como('superadmin'))
+      .query({ operacion: 'trasladar' })
+      .attach('archivo', archivo, 'trasladar.xlsx');
+
+    expect(confirmado.status).toBe(200);
+    expect(confirmado.body.importacion.integrantesTrasladados).toBe(1);
+    expect(grupoRepository.trasladarIntegrantes).toHaveBeenCalledWith({
+      registros: [expect.objectContaining({
+        grupoOrigenId: 10,
+        grupoDestinoId: 11,
+        usuarioId: 3,
+        tipoDestino: 'integrante',
+      })],
+    });
+  });
+
+  test('rechaza a un estudiante como responsable en el destino', async () => {
+    grupoRepository.buscarUsuariosPorEmails.mockResolvedValue([
+      { id: 3, email: 'estudiante@tumo.uy', rol: 'estudiante', estado: 'activo' },
+    ]);
+
+    const res = await request(app)
+      .post(`${URL}/importar/previsualizar`)
+      .set(como('administrador'))
+      .query({ operacion: 'trasladar' })
+      .attach('archivo', await archivoTraslados([
+        ['Ciencias', 'Robótica', 'estudiante@tumo.uy', 'responsable'],
+      ]), 'trasladar.xlsx');
+
+    expect(res.status).toBe(200);
+    expect(res.body.preview.valido).toBe(false);
+    expect(res.body.preview.errores[0].mensaje).toContain('no puede ser responsable');
   });
 });
 

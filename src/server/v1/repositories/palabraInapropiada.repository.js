@@ -61,6 +61,27 @@ async function crear({ palabra, creadoPor }) {
   return resultado.insertId;
 }
 
+/* Agrega palabras sin reemplazar las existentes; la clave única omite duplicados. */
+async function crearMuchas({ palabras, creadoPor }) {
+  const conexion = await pool.getConnection();
+  try {
+    await conexion.beginTransaction();
+    const valores = palabras.flatMap((palabra) => [palabra, creadoPor]);
+    const placeholders = palabras.map(() => '(?, ?)').join(', ');
+    const [resultado] = await conexion.execute(
+      `INSERT IGNORE INTO palabras_inapropiadas (palabra, creado_por) VALUES ${placeholders}`,
+      valores,
+    );
+    await conexion.commit();
+    return resultado.affectedRows;
+  } catch (error) {
+    await conexion.rollback();
+    throw error;
+  } finally {
+    conexion.release();
+  }
+}
+
 /* true si encontró la palabra. Si la nueva ya existe, MySQL lanza ER_DUP_ENTRY. */
 async function actualizar(id, { palabra }) {
   const [resultado] = await pool.execute(
@@ -84,6 +105,7 @@ module.exports = {
   listar,
   listarTodas,
   crear,
+  crearMuchas,
   actualizar,
   eliminar,
 };

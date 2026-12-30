@@ -63,6 +63,31 @@ async function listarComentarios(req, res) {
   return res.status(200).json({ comentarios });
 }
 
+async function listarReaccionesPublicacion(req, res) {
+  const validacionId = idPublicacionSchema.validate(req.params);
+  if (validacionId.error) {
+    return responderDatosInvalidos(res, validacionId.error);
+  }
+  const reacciones = await publicacionService.listarReaccionesPublicacion(
+    validacionId.value.id,
+    req.usuario,
+  );
+  return res.status(200).json({ reacciones });
+}
+
+async function listarReaccionesComentario(req, res) {
+  const validacionIds = idsComentarioSchema.validate(req.params);
+  if (validacionIds.error) {
+    return responderDatosInvalidos(res, validacionIds.error);
+  }
+  const reacciones = await publicacionService.listarReaccionesComentarioPublicacion(
+    validacionIds.value.id,
+    validacionIds.value.comentarioId,
+    req.usuario,
+  );
+  return res.status(200).json({ reacciones });
+}
+
 async function reaccionarComentario(req, res) {
   const validacionIds = idsComentarioSchema.validate(req.params);
   if (validacionIds.error) {
@@ -257,6 +282,8 @@ module.exports = {
   obtenerImagen,
   listarPublicaciones,
   listarComentarios,
+  listarReaccionesPublicacion,
+  listarReaccionesComentario,
   reaccionarComentario,
   reaccionarPublicacion,
   crearComentario,

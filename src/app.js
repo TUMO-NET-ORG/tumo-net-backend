@@ -45,6 +45,10 @@ app.use((req, res) => {
 });
 
 app.use((error, req, res, next) => {
+  const esImportacionPalabras = req.originalUrl.split('?')[0]
+    === '/api/v1/palabras-inapropiadas/importar';
+  const esImportacionGrupos = req.originalUrl.split('?')[0]
+    .startsWith('/api/v1/grupos/importar');
   // Cuerpo que no es un JSON válido (lo detecta express.json antes de llegar a la ruta).
   if (error.type === 'entity.parse.failed') {
     return res.status(400).json({
@@ -53,9 +57,33 @@ app.use((error, req, res, next) => {
     });
   }
   if (error.code === 'LIMIT_FILE_SIZE') {
+    if (esImportacionPalabras) {
+      return res.status(400).json({
+        error: 'ARCHIVO_DEMASIADO_GRANDE',
+        mensaje: 'El archivo XLSX debe pesar menos de 5 MB',
+      });
+    }
+    if (esImportacionGrupos) {
+      return res.status(400).json({
+        error: 'ARCHIVO_DEMASIADO_GRANDE',
+        mensaje: 'El archivo XLSX debe pesar menos de 5 MB',
+      });
+    }
     return res.status(400).json({
       error: 'IMAGEN_DEMASIADO_GRANDE',
       mensaje: 'Cada imagen debe pesar menos de 5 MB',
+    });
+  }
+  if (esImportacionPalabras && ['LIMIT_FILE_COUNT', 'LIMIT_UNEXPECTED_FILE'].includes(error.code)) {
+    return res.status(400).json({
+      error: 'ARCHIVO_INVALIDO',
+      mensaje: 'Solo se permite subir un archivo usando el campo archivo',
+    });
+  }
+  if (esImportacionGrupos && ['LIMIT_FILE_COUNT', 'LIMIT_UNEXPECTED_FILE'].includes(error.code)) {
+    return res.status(400).json({
+      error: 'ARCHIVO_INVALIDO',
+      mensaje: 'Solo se permite subir un archivo usando el campo archivo',
     });
   }
   if (error.code === 'LIMIT_FILE_COUNT') {
@@ -68,6 +96,12 @@ app.use((error, req, res, next) => {
     return res.status(400).json({
       error: 'SOLO_IMAGENES',
       mensaje: 'Solo se permiten archivos JPG, PNG, WebP o GIF',
+    });
+  }
+  if (error.message === 'SOLO_XLSX') {
+    return res.status(400).json({
+      error: 'SOLO_XLSX',
+      mensaje: 'Solo se permiten archivos con extensión .xlsx',
     });
   }
   if (error instanceof AppError) {

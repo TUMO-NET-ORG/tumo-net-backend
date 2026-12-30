@@ -8,6 +8,7 @@ const {
 const palabraService = require('../services/palabraInapropiada.service');
 const { detectarPalabras } = require('../services/filtroPalabras.service');
 const { responderDatosInvalidos } = require('../utils/respuesta');
+const AppError = require('../errors/AppError');
 
 const OPCIONES = { abortEarly: false, stripUnknown: true };
 
@@ -36,6 +37,15 @@ async function crearPalabra(req, res) {
 
   const palabra = await palabraService.crearPalabra(validacion.value, req.usuario.id);
   return res.status(201).json({ palabra });
+}
+
+// POST /api/v1/palabras-inapropiadas/importar
+async function importarPalabras(req, res) {
+  if (!req.file) {
+    throw new AppError(400, 'Tenés que seleccionar un archivo XLSX', 'ARCHIVO_REQUERIDO');
+  }
+  const importacion = await palabraService.importarArchivo(req.file.buffer, req.usuario.id);
+  return res.status(200).json({ importacion });
 }
 
 // PUT /api/v1/palabras-inapropiadas/:id
@@ -73,6 +83,7 @@ module.exports = {
   listarPalabras,
   obtenerPalabra,
   crearPalabra,
+  importarPalabras,
   editarPalabra,
   eliminarPalabra,
   verificarTexto,

@@ -187,6 +187,18 @@ async function existePublicacionActiva(publicacionId) {
   return filas.length > 0;
 }
 
+async function listarReaccionesPublicacion(publicacionId) {
+  const [filas] = await pool.execute(
+    `SELECT u.nombre, u.apellido, r.tipo
+       FROM reacciones_publicacion r
+       JOIN usuarios u ON u.id = r.usuario_id
+      WHERE r.publicacion_id = ?
+      ORDER BY r.fecha_creacion DESC, r.id DESC`,
+    [publicacionId],
+  );
+  return filas;
+}
+
 async function verificarAccesoPublicacion(publicacionId, usuarioId) {
   const [filas] = await pool.execute(
     `SELECT p.id, p.grupo_id,
@@ -264,6 +276,18 @@ async function listarComentarios(publicacionId, usuarioId, incluirEliminados) {
     comentario.reacciones = reaccionesPorComentario.get(comentario.id);
   }
   return comentarios;
+}
+
+async function listarReaccionesComentario(comentarioId) {
+  const [filas] = await pool.execute(
+    `SELECT u.nombre, u.apellido, r.tipo
+       FROM reacciones_comentario r
+       JOIN usuarios u ON u.id = r.usuario_id
+      WHERE r.comentario_id = ?
+      ORDER BY r.fecha_creacion DESC, r.id DESC`,
+    [comentarioId],
+  );
+  return filas;
 }
 
 async function reaccionarComentario({ publicacionId, comentarioId, usuarioId, tipo }) {
@@ -655,7 +679,9 @@ module.exports = {
   buscarImagenPorNombre,
   reaccionar,
   existePublicacionActiva,
+  listarReaccionesPublicacion,
   listarComentarios,
+  listarReaccionesComentario,
   reaccionarComentario,
   existeComentarioActivo,
   crearComentario,

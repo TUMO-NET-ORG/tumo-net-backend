@@ -15,8 +15,10 @@ const {
   editarPublicacion,
   listarPublicaciones,
   reaccionarPublicacion,
+  listarReaccionesPublicacion,
   reaccionarComentarioPublicacion,
   listarComentariosPublicacion,
+  listarReaccionesComentarioPublicacion,
   crearComentarioPublicacion,
   editarComentarioPublicacion,
   darDeBajaComentarioPublicacion,
@@ -32,6 +34,55 @@ const DATOS = { texto: 'Hoy aprendimos robótica', enlace_url: '', disciplina_id
 beforeEach(() => {
   publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 1 });
   publicacionRepository.puedeAccederGrupo.mockResolvedValue(true);
+});
+
+describe('listarReaccionesPublicacion', () => {
+  test('comprueba el acceso y que la publicación esté activa antes de listar', async () => {
+    const reacciones = [{ nombre: 'Ana', apellido: 'Pérez', tipo: 'celebrar' }];
+    publicacionRepository.existePublicacionActiva.mockResolvedValue(true);
+    publicacionRepository.listarReaccionesPublicacion.mockResolvedValue(reacciones);
+
+    await expect(listarReaccionesPublicacion(12, { id: 5 })).resolves.toEqual(reacciones);
+
+    expect(publicacionRepository.verificarAccesoPublicacion).toHaveBeenCalledWith(12, 5);
+    expect(publicacionRepository.listarReaccionesPublicacion).toHaveBeenCalledWith(12);
+  });
+
+  test('rechaza a quien no puede ver la publicación', async () => {
+    publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+
+    await expect(listarReaccionesPublicacion(12, { id: 5 })).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'SIN_PERMISO_GRUPO',
+    });
+    expect(publicacionRepository.listarReaccionesPublicacion).not.toHaveBeenCalled();
+  });
+});
+
+describe('listarReaccionesComentarioPublicacion', () => {
+  test('solo lista reacciones si la publicación y el comentario están activos', async () => {
+    const reacciones = [{ nombre: 'Luis', apellido: 'Díaz', tipo: 'apoyar' }];
+    publicacionRepository.existePublicacionActiva.mockResolvedValue(true);
+    publicacionRepository.existeComentarioActivo.mockResolvedValue(true);
+    publicacionRepository.listarReaccionesComentario.mockResolvedValue(reacciones);
+
+    await expect(
+      listarReaccionesComentarioPublicacion(12, 27, { id: 5 }),
+    ).resolves.toEqual(reacciones);
+
+    expect(publicacionRepository.existeComentarioActivo).toHaveBeenCalledWith(12, 27);
+    expect(publicacionRepository.listarReaccionesComentario).toHaveBeenCalledWith(27);
+  });
+
+  test('no lista reacciones de un comentario inexistente o inactivo', async () => {
+    publicacionRepository.existePublicacionActiva.mockResolvedValue(true);
+    publicacionRepository.existeComentarioActivo.mockResolvedValue(false);
+
+    await expect(
+      listarReaccionesComentarioPublicacion(12, 27, { id: 5 }),
+    ).rejects.toMatchObject({ statusCode: 404, code: 'COMENTARIO_NO_ENCONTRADO' });
+    expect(publicacionRepository.listarReaccionesComentario).not.toHaveBeenCalled();
+  });
 });
 
 describe('crearPublicacion', () => {
