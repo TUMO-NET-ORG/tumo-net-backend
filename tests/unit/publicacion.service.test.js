@@ -262,6 +262,38 @@ describe('gestión de publicaciones', () => {
     expect(publicacionRepository.listar).not.toHaveBeenCalled();
   });
 
+  test.each(['administrador', 'superadmin'])(
+    '%s ve el feed de un grupo sin ser integrante',
+    async (rol) => {
+      publicacionRepository.puedeAccederGrupo.mockResolvedValue(false);
+      publicacionRepository.existeGrupoActivo.mockResolvedValue(true);
+      publicacionRepository.listar.mockResolvedValue({ publicaciones: [], total: 0 });
+
+      await listarPublicaciones(
+        { pagina: 1, limite: 20, estado: 'dadas_de_baja', grupo_id: 12 },
+        { id: 9, rol },
+      );
+
+      expect(publicacionRepository.puedeAccederGrupo).not.toHaveBeenCalled();
+      expect(publicacionRepository.listar).toHaveBeenCalledWith(
+        expect.objectContaining({ grupoId: 12, comoModerador: true, estado: 'dadas_de_baja' }),
+      );
+    },
+  );
+
+  test('un administrador recibe 404 si el grupo no existe o está inactivo', async () => {
+    publicacionRepository.existeGrupoActivo.mockResolvedValue(false);
+    publicacionRepository.listar.mockClear();
+
+    await expect(
+      listarPublicaciones(
+        { pagina: 1, limite: 20, estado: 'activas', grupo_id: 99 },
+        { id: 9, rol: 'administrador' },
+      ),
+    ).rejects.toMatchObject({ statusCode: 404, code: 'GRUPO_NO_ENCONTRADO' });
+    expect(publicacionRepository.listar).not.toHaveBeenCalled();
+  });
+
   test('guarda o quita la reacción elegida para esa publicación', async () => {
     publicacionRepository.reaccionar.mockResolvedValue({ tipo: 'celebrar' });
 
@@ -375,6 +407,22 @@ describe('gestión de publicaciones', () => {
       obtenerImagenPublicacion('imagen.png', { id: 17, rol: 'estudiante' }),
     ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO_GRUPO' });
   });
+
+  test.each(['administrador', 'superadmin'])(
+    '%s descarga imágenes de grupos de los que no es integrante',
+    async (rol) => {
+      publicacionRepository.buscarImagenPorNombre.mockResolvedValue({
+        nombre_archivo: 'imagen.png',
+        publicacion_id: 42,
+        activo: 1,
+      });
+      publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+
+      await expect(obtenerImagenPublicacion('imagen.png', { id: 9, rol })).resolves.toBe(
+        'imagen.png',
+      );
+    },
+  );
 });
 
 describe('comentarios de publicaciones', () => {
@@ -414,6 +462,27 @@ describe('comentarios de publicaciones', () => {
       listarComentariosPublicacion(42, { id: 17, rol: 'estudiante' }),
     ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO_GRUPO' });
     expect(publicacionRepository.listarComentarios).not.toHaveBeenCalled();
+  });
+
+  test.each(['administrador', 'superadmin'])(
+    '%s lee comentarios de grupos de los que no es integrante',
+    async (rol) => {
+      publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+      publicacionRepository.existePublicacionActiva.mockResolvedValue(true);
+      publicacionRepository.listarComentarios.mockResolvedValue([]);
+
+      await expect(listarComentariosPublicacion(42, { id: 9, rol })).resolves.toEqual([]);
+      expect(publicacionRepository.listarComentarios).toHaveBeenCalledWith(42, 9, true);
+    },
+  );
+
+  test('un administrador que no es integrante no puede comentar en el grupo', async () => {
+    publicacionRepository.verificarAccesoPublicacion.mockResolvedValue({ puede_ver: 0 });
+
+    await expect(
+      crearComentarioPublicacion(42, { texto: 'Hola' }, 9),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'SIN_PERMISO_GRUPO' });
+    expect(publicacionRepository.crearComentario).not.toHaveBeenCalled();
   });
 
   test.each(['administrador', 'superadmin'])(
