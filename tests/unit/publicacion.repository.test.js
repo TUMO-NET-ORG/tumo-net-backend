@@ -35,6 +35,36 @@ describe('publicacionRepository disciplinas activas', () => {
   });
 });
 
+describe('publicacionRepository lista de reacciones', () => {
+  test('devuelve el nombre, apellido y tipo de reacción de una publicación', async () => {
+    const reacciones = [{ nombre: 'Ana', apellido: 'Pérez', tipo: 'celebrar' }];
+    pool.execute.mockResolvedValue([reacciones]);
+
+    await expect(publicacionRepository.listarReaccionesPublicacion(12)).resolves.toEqual(
+      reacciones,
+    );
+
+    const [sql, parametros] = pool.execute.mock.calls[0];
+    expect(sql).toContain('JOIN usuarios u ON u.id = r.usuario_id');
+    expect(sql).toContain('WHERE r.publicacion_id = ?');
+    expect(parametros).toEqual([12]);
+  });
+
+  test('devuelve el nombre, apellido y tipo de reacción de un comentario', async () => {
+    const reacciones = [{ nombre: 'Luis', apellido: 'Díaz', tipo: 'apoyar' }];
+    pool.execute.mockResolvedValue([reacciones]);
+
+    await expect(publicacionRepository.listarReaccionesComentario(27)).resolves.toEqual(
+      reacciones,
+    );
+
+    const [sql, parametros] = pool.execute.mock.calls[0];
+    expect(sql).toContain('JOIN usuarios u ON u.id = r.usuario_id');
+    expect(sql).toContain('WHERE r.comentario_id = ?');
+    expect(parametros).toEqual([27]);
+  });
+});
+
 describe('publicacionRepository feeds de grupo', () => {
   test('el feed general solo lista publicaciones sin grupo', async () => {
     pool.query

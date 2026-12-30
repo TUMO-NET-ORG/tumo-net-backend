@@ -7,6 +7,7 @@ jest.mock('../../src/server/v1/repositories/publicacion.repository');
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
+const ExcelJS = require('exceljs');
 const app = require('../../src/app');
 const authRepository = require('../../src/server/v1/repositories/auth.repository');
 const palabraRepository = require('../../src/server/v1/repositories/palabraInapropiada.repository');
@@ -15,6 +16,21 @@ const publicacionRepository = require('../../src/server/v1/repositories/publicac
 const URL = '/api/v1/palabras-inapropiadas';
 const PALABRA = { id: 7, palabra: 'tonto', fecha_creacion: '2026-11-26T10:00:00.000Z', fecha_modificacion: null };
 const ROLES_SIN_PERMISO = ['staff', 'tutor', 'estudiante'];
+
+async function archivoXlsx(filas) {
+  const workbook = new ExcelJS.Workbook();
+  const hoja = workbook.addWorksheet('Palabras');
+  filas.forEach((fila, indice) => {
+    if (Array.isArray(fila)) {
+      fila.forEach((valor, columna) => {
+        hoja.getCell(indice + 1, columna + 1).value = valor;
+      });
+    } else {
+      hoja.getCell(indice + 1, 1).value = fila;
+    }
+  });
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
 
 function sesion(rol, id = 1) {
   authRepository.buscarActivoPorId.mockResolvedValue({
@@ -40,6 +56,64 @@ function errorDuplicado() {
   err.code = 'ER_DUP_ENTRY';
   return err;
 }
+
+describe('POST /api/v1/palabras-inapropiadas/importar', () => {
+  beforeEach(() => {
+    palabraRepository.crearMuchas.mockResolvedValue(1);
+  });
+
+  test.each(ROLES_SIN_PERMISO)('con rol %s responde 403', async (rol) => {
+    const res = await request(app)
+      .post(`${URL}/importar`)
+      .set(auth(rol))
+      .attach('archivo', await archivoXlsx(['TONTO']), 'palabras.xlsx');
+    expect(res.status).toBe(403);
+    expect(palabraRepository.crearMuchas).not.toHaveBeenCalled();
+  });
+
+  test.each(['administrador', 'superadmin'])('el %s importa y normaliza las palabras', async (rol) => {
+    const res = await request(app)
+      .post(`${URL}/importar`)
+      .set(auth(rol))
+      .attach('archivo', await archivoXlsx([' TONTO ', '   ', 'Palabra Fea']), 'palabras.xlsx');
+    expect(res.status).toBe(200);
+    expect(res.body.importacion).toEqual({ recibidas: 2, agregadas: 1, existentes: 1 });
+    expect(palabraRepository.crearMuchas).toHaveBeenCalledWith({
+      palabras: ['tonto', 'palabra fea'],
+      creadoPor: 1,
+    });
+  });
+
+  test('rechaza archivos que no tienen extensión xlsx', async () => {
+    const res = await request(app)
+      .post(`${URL}/importar`)
+      .set(auth('administrador'))
+      .attach('archivo', Buffer.from('contenido'), 'palabras.csv');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('SOLO_XLSX');
+    expect(palabraRepository.crearMuchas).not.toHaveBeenCalled();
+  });
+
+  test('rechaza un archivo con extensión xlsx que no contiene un libro válido', async () => {
+    const res = await request(app)
+      .post(`${URL}/importar`)
+      .set(auth('administrador'))
+      .attach('archivo', Buffer.from('no es un libro'), 'palabras.xlsx');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('ARCHIVO_XLSX_INVALIDO');
+    expect(palabraRepository.crearMuchas).not.toHaveBeenCalled();
+  });
+
+  test('rechaza filas con más de una columna antes de guardar', async () => {
+    const res = await request(app)
+      .post(`${URL}/importar`)
+      .set(auth('administrador'))
+      .attach('archivo', await archivoXlsx([['tonto', 'otra']]), 'palabras.xlsx');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('ARCHIVO_XLSX_INVALIDO');
+    expect(palabraRepository.crearMuchas).not.toHaveBeenCalled();
+  });
+});
 
 describe('POST /api/v1/palabras-inapropiadas (agregar)', () => {
   beforeEach(() => {

@@ -37,6 +37,12 @@ router.get('/imagenes/:nombreArchivo', autenticar, publicacionController.obtener
 router.get('/disciplinas', publicacionController.listarDisciplinas);
 router.get('/', autenticar, publicacionController.listarPublicaciones);
 router.get('/:id/comentarios', autenticar, publicacionController.listarComentarios);
+router.get('/:id/reacciones', autenticar, publicacionController.listarReaccionesPublicacion);
+router.get(
+  '/:id/comentarios/:comentarioId/reacciones',
+  autenticar,
+  publicacionController.listarReaccionesComentario,
+);
 router.post('/:id/comentarios', autenticar, publicacionController.crearComentario);
 router.post('/:id/comentarios/:comentarioId/reacciones', autenticar, publicacionController.reaccionarComentario);
 router.put('/:id/comentarios/:comentarioId', autenticar, publicacionController.editarComentario);

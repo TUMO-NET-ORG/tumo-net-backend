@@ -82,6 +82,15 @@ async function reaccionarPublicacion(publicacionId, tipo, usuarioId) {
   return reaccion;
 }
 
+async function listarReaccionesPublicacion(publicacionId, usuarioActual) {
+  await verificarAccesoPublicacion(publicacionId, usuarioActual.id);
+  const existe = await publicacionRepository.existePublicacionActiva(publicacionId);
+  if (!existe) {
+    throw new AppError(404, 'La publicación no existe', 'PUBLICACION_NO_ENCONTRADA');
+  }
+  return publicacionRepository.listarReaccionesPublicacion(publicacionId);
+}
+
 async function listarComentariosPublicacion(publicacionId, usuarioActual) {
   await verificarAccesoPublicacion(publicacionId, usuarioActual.id);
   const existe = await publicacionRepository.existePublicacionActiva(publicacionId);
@@ -93,6 +102,26 @@ async function listarComentariosPublicacion(publicacionId, usuarioActual) {
     usuarioActual.id,
     ROLES_ADMINISTRADORES.includes(usuarioActual.rol),
   );
+}
+
+async function listarReaccionesComentarioPublicacion(
+  publicacionId,
+  comentarioId,
+  usuarioActual,
+) {
+  await verificarAccesoPublicacion(publicacionId, usuarioActual.id);
+  const existePublicacion = await publicacionRepository.existePublicacionActiva(publicacionId);
+  if (!existePublicacion) {
+    throw new AppError(404, 'La publicación no existe', 'PUBLICACION_NO_ENCONTRADA');
+  }
+  const existeComentario = await publicacionRepository.existeComentarioActivo(
+    publicacionId,
+    comentarioId,
+  );
+  if (!existeComentario) {
+    throw new AppError(404, 'El comentario no existe', 'COMENTARIO_NO_ENCONTRADO');
+  }
+  return publicacionRepository.listarReaccionesComentario(comentarioId);
 }
 
 async function reaccionarComentarioPublicacion(publicacionId, comentarioId, tipo, usuarioId) {
@@ -386,7 +415,9 @@ module.exports = {
   listarPublicaciones,
   verificarAccesoPublicacion,
   reaccionarPublicacion,
+  listarReaccionesPublicacion,
   listarComentariosPublicacion,
+  listarReaccionesComentarioPublicacion,
   reaccionarComentarioPublicacion,
   crearComentarioPublicacion,
   editarComentarioPublicacion,

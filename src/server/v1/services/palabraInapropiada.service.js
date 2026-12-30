@@ -1,5 +1,65 @@
+const ExcelJS = require('exceljs');
 const palabraRepository = require('../repositories/palabraInapropiada.repository');
 const AppError = require('../errors/AppError');
+const { crearPalabraSchema } = require('../validators/palabraInapropiada.validator');
+
+const MAX_FILAS_ARCHIVO = 10000;
+
+function errorArchivo(mensaje, fila) {
+  return new AppError(400, mensaje, 'ARCHIVO_XLSX_INVALIDO', fila ? { fila } : {});
+}
+
+async function importarArchivo(buffer, usuarioId) {
+  const workbook = new ExcelJS.Workbook();
+  try {
+    await workbook.xlsx.load(buffer);
+  } catch {
+    throw errorArchivo('El archivo no es un XLSX válido');
+  }
+
+  if (workbook.worksheets.length !== 1) {
+    throw errorArchivo('El archivo debe tener una sola hoja');
+  }
+
+  const palabras = [];
+  const hoja = workbook.worksheets[0];
+  hoja.eachRow({ includeEmpty: false }, (row, numeroFila) => {
+    if (numeroFila > MAX_FILAS_ARCHIVO) {
+      throw errorArchivo(`El archivo no puede superar ${MAX_FILAS_ARCHIVO} filas`, numeroFila);
+    }
+
+    let tieneOtrasColumnas = false;
+    row.eachCell({ includeEmpty: false }, (_cell, numeroColumna) => {
+      if (numeroColumna > 1) tieneOtrasColumnas = true;
+    });
+    if (tieneOtrasColumnas) {
+      throw errorArchivo('El archivo debe contener una sola columna', numeroFila);
+    }
+
+    const valor = row.getCell(1).value;
+    if (valor == null || (typeof valor === 'string' && !valor.trim())) return;
+    if (typeof valor !== 'string') {
+      throw errorArchivo('Cada celda debe contener una palabra como texto', numeroFila);
+    }
+
+    const validacion = crearPalabraSchema.validate({ palabra: valor });
+    if (validacion.error) {
+      throw errorArchivo(validacion.error.details[0].message, numeroFila);
+    }
+    palabras.push(validacion.value.palabra);
+  });
+
+  if (palabras.length === 0) {
+    throw errorArchivo('El archivo no contiene palabras para importar');
+  }
+
+  const agregadas = await palabraRepository.crearMuchas({ palabras, creadoPor: usuarioId });
+  return {
+    recibidas: palabras.length,
+    agregadas,
+    existentes: palabras.length - agregadas,
+  };
+}
 
 /* Traduce el error de MySQL por palabra repetida a un 409. */
 function traducirErrorPalabraRepetida(err) {
@@ -84,4 +144,5 @@ module.exports = {
   crearPalabra,
   editarPalabra,
   eliminarPalabra,
+  importarArchivo,
 };

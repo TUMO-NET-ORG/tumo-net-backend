@@ -131,6 +131,469 @@ async function listarUsuariosDisponibles({ buscar = '' } = {}) {
   return filas;
 }
 
+async function buscarUsuariosPorEmails(emails) {
+  if (emails.length === 0) return [];
+  const [filas] = await pool.query(
+    `SELECT u.id, LOWER(u.email) AS email, r.codigo AS rol, e.codigo AS estado
+       FROM usuarios u
+       JOIN roles r ON r.id = u.id_rol
+       JOIN estado_usuario e ON e.id = u.id_estado
+      WHERE LOWER(u.email) IN (?)`,
+    [emails],
+  );
+  return filas;
+}
+
+async function buscarGruposPorNombres(nombres) {
+  if (nombres.length === 0) return [];
+  const [filas] = await pool.query(
+    `SELECT id, nombre, tipo, activo
+       FROM grupos
+      WHERE nombre IN (?)`,
+    [nombres],
+  );
+  return filas;
+}
+
+async function buscarMembresias(grupoIds, usuarioIds) {
+  if (grupoIds.length === 0 || usuarioIds.length === 0) return [];
+  const [filas] = await pool.query(
+    `SELECT grupo_id, usuario_id, es_responsable
+       FROM grupo_integrantes
+      WHERE grupo_id IN (?) AND usuario_id IN (?)`,
+    [grupoIds, usuarioIds],
+  );
+  return filas;
+}
+
+async function buscarGruposConResponsables(grupoIds) {
+  if (grupoIds.length === 0) return [];
+  const [filas] = await pool.query(
+    `SELECT DISTINCT grupo_id
+       FROM grupo_integrantes
+      WHERE grupo_id IN (?) AND es_responsable = 1`,
+    [grupoIds],
+  );
+  return filas;
+}
+
+async function buscarResponsablesPorGrupos(grupoIds) {
+  if (grupoIds.length === 0) return [];
+  const [filas] = await pool.query(
+    `SELECT grupo_id, usuario_id
+       FROM grupo_integrantes
+      WHERE grupo_id IN (?) AND es_responsable = 1`,
+    [grupoIds],
+  );
+  return filas;
+}
+
+async function importarGrupos({ grupos, asignaciones, creadoPor }) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const usuarioIds = [...new Set(asignaciones.map((asignacion) => asignacion.usuarioId))];
+    const [usuarios] = await conn.query(
+      `SELECT u.id, LOWER(u.email) AS email, r.codigo AS rol, e.codigo AS estado
+         FROM usuarios u
+         JOIN roles r ON r.id = u.id_rol
+         JOIN estado_usuario e ON e.id = u.id_estado
+        WHERE u.id IN (?)
+        FOR UPDATE`,
+      [usuarioIds],
+    );
+    const usuariosPorId = new Map(usuarios.map((usuario) => [usuario.id, usuario]));
+    const usuarioCambio = asignaciones.some((asignacion) => {
+      const usuario = usuariosPorId.get(asignacion.usuarioId);
+      return !usuario
+        || usuario.email !== asignacion.email
+        || usuario.estado !== 'activo'
+        || (asignacion.tipo === 'responsable' && usuario.rol === 'estudiante');
+    });
+    if (usuarioCambio) {
+      await conn.rollback();
+      return { conflicto: 'La información de algún usuario cambió después de validar el archivo' };
+    }
+
+    const nombres = grupos.map((grupo) => grupo.nombre);
+    const [filasGrupo] = await conn.query(
+      `SELECT id, nombre, tipo, activo
+         FROM grupos
+        WHERE nombre IN (?)
+        FOR UPDATE`,
+      [nombres],
+    );
+    const gruposEsperados = new Set(
+      grupos.filter((grupo) => grupo.existenteId).map((grupo) => grupo.existenteId),
+    );
+    const gruposPorId = new Map(filasGrupo.map((grupo) => [grupo.id, grupo]));
+    const grupoCambio = grupos.some((grupo) => {
+      if (!grupo.existenteId) return false;
+      const actual = gruposPorId.get(grupo.existenteId);
+      return !actual || !actual.activo || actual.tipo !== 'personalizado';
+    }) || filasGrupo.some((grupo) => !gruposEsperados.has(grupo.id));
+    if (grupoCambio) {
+      await conn.rollback();
+      return { conflicto: 'La información de algún grupo cambió después de validar el archivo' };
+    }
+
+    const grupoIds = new Map();
+    let gruposNuevos = 0;
+    for (const grupo of grupos) {
+      if (grupo.existenteId) {
+        grupoIds.set(grupo.nombreClave, grupo.existenteId);
+      } else {
+        const [resultado] = await conn.execute(
+          'INSERT INTO grupos (nombre, descripcion, creado_por) VALUES (?, ?, ?)',
+          [grupo.nombre, grupo.descripcion, creadoPor],
+        );
+        grupoIds.set(grupo.nombreClave, resultado.insertId);
+        gruposNuevos += 1;
+      }
+    }
+
+    const miembros = asignaciones.map((asignacion) => ({
+      grupoId: grupoIds.get(asignacion.nombreGrupoClave),
+      usuarioId: asignacion.usuarioId,
+      esResponsable: asignacion.tipo === 'responsable' ? 1 : 0,
+    }));
+    const grupoIdsUnicos = [...new Set(miembros.map((miembro) => miembro.grupoId))];
+    const [membresiasActuales] = await conn.query(
+      `SELECT grupo_id, usuario_id, es_responsable
+         FROM grupo_integrantes
+        WHERE grupo_id IN (?) AND usuario_id IN (?)
+        FOR UPDATE`,
+      [grupoIdsUnicos, usuarioIds],
+    );
+    const [responsablesActuales] = await conn.query(
+      `SELECT DISTINCT grupo_id
+         FROM grupo_integrantes
+        WHERE grupo_id IN (?) AND es_responsable = 1
+        FOR UPDATE`,
+      [grupoIdsUnicos],
+    );
+    const gruposConResponsable = new Set(responsablesActuales.map((fila) => fila.grupo_id));
+    const existentes = new Map(membresiasActuales.map((membresia) => [
+      `${membresia.grupo_id}:${membresia.usuario_id}`,
+      Boolean(membresia.es_responsable),
+    ]));
+    for (const grupo of grupos) {
+      const grupoId = grupoIds.get(grupo.nombreClave);
+      const tieneResponsableNuevo = miembros.some(
+        (miembro) => miembro.grupoId === grupoId && miembro.esResponsable,
+      );
+      if (!gruposConResponsable.has(grupoId) && !tieneResponsableNuevo) {
+        await conn.rollback();
+        return {
+          conflicto: `El grupo "${grupo.nombre}" necesita al menos un responsable`,
+        };
+      }
+    }
+
+    const nuevas = [];
+    const promociones = [];
+    let integrantesExistentes = 0;
+    for (const miembro of miembros) {
+      const clave = `${miembro.grupoId}:${miembro.usuarioId}`;
+      if (!existentes.has(clave)) {
+        nuevas.push([miembro.grupoId, miembro.usuarioId, miembro.esResponsable]);
+      } else {
+        integrantesExistentes += 1;
+        if (miembro.esResponsable && !existentes.get(clave)) {
+          promociones.push([miembro.grupoId, miembro.usuarioId]);
+        }
+      }
+    }
+
+    if (nuevas.length > 0) {
+      await conn.query(
+        'INSERT IGNORE INTO grupo_integrantes (grupo_id, usuario_id, es_responsable) VALUES ?',
+        [nuevas],
+      );
+    }
+    for (const [grupoId, usuarioId] of promociones) {
+      await conn.execute(
+        'UPDATE grupo_integrantes SET es_responsable = 1 WHERE grupo_id = ? AND usuario_id = ?',
+        [grupoId, usuarioId],
+      );
+    }
+
+    await conn.commit();
+    return {
+      gruposNuevos,
+      gruposExistentes: grupos.length - gruposNuevos,
+      integrantesNuevos: nuevas.length,
+      integrantesExistentes,
+      responsablesPromovidos: promociones.length,
+    };
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
+function obtenerIdsMasivos(registros) {
+  return {
+    grupoIds: [...new Set(registros.flatMap((registro) => [
+      registro.grupoId,
+      registro.grupoOrigenId,
+      registro.grupoDestinoId,
+    ].filter(Boolean)))].sort((a, b) => a - b),
+    usuarioIds: [...new Set(registros.map((registro) => registro.usuarioId))].sort((a, b) => a - b),
+  };
+}
+
+async function bloquearEstadoMasivo(conn, registros) {
+  const { grupoIds, usuarioIds } = obtenerIdsMasivos(registros);
+  const [grupos] = await conn.query(
+    `SELECT id, nombre, tipo, activo
+       FROM grupos
+      WHERE id IN (?)
+      ORDER BY id
+      FOR UPDATE`,
+    [grupoIds],
+  );
+  const [usuarios] = await conn.query(
+    `SELECT u.id, LOWER(u.email) AS email, r.codigo AS rol, e.codigo AS estado
+       FROM usuarios u
+       JOIN roles r ON r.id = u.id_rol
+       JOIN estado_usuario e ON e.id = u.id_estado
+      WHERE u.id IN (?)
+      ORDER BY u.id
+      FOR UPDATE`,
+    [usuarioIds],
+  );
+  const [membresias] = await conn.query(
+    `SELECT grupo_id, usuario_id, es_responsable
+       FROM grupo_integrantes
+      WHERE grupo_id IN (?)
+      FOR UPDATE`,
+    [grupoIds],
+  );
+  return { grupoIds, grupos, usuarios, membresias };
+}
+
+function validarGrupoBloqueado(gruposPorId, grupoId, nombreEsperado) {
+  const grupo = gruposPorId.get(grupoId);
+  if (!grupo || Number(grupo.activo) !== 1 || grupo.tipo !== 'personalizado') return false;
+  return grupo.nombre === nombreEsperado;
+}
+
+async function desvincularIntegrantes({ registros }) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const { grupos, usuarios, membresias } = await bloquearEstadoMasivo(conn, registros);
+    const gruposPorId = new Map(grupos.map((grupo) => [grupo.id, grupo]));
+    const usuariosPorId = new Map(usuarios.map((usuario) => [usuario.id, usuario]));
+    const membresiasPorClave = new Map(membresias.map((membresia) => [
+      `${membresia.grupo_id}:${membresia.usuario_id}`,
+      Boolean(membresia.es_responsable),
+    ]));
+
+    for (const registro of registros) {
+      const usuario = usuariosPorId.get(registro.usuarioId);
+      if (!validarGrupoBloqueado(gruposPorId, registro.grupoId, registro.nombreGrupo)
+        || !usuario
+        || usuario.email !== registro.email.toLowerCase()) {
+        await conn.rollback();
+        return { conflicto: 'La información de algún grupo o usuario cambió después de validar' };
+      }
+    }
+
+    const responsablesPorGrupo = new Map();
+    for (const membresia of membresias) {
+      if (Number(membresia.es_responsable) === 1) {
+        responsablesPorGrupo.set(
+          membresia.grupo_id,
+          (responsablesPorGrupo.get(membresia.grupo_id) || 0) + 1,
+        );
+      }
+    }
+
+    const responsablesAEliminar = new Map();
+    let integrantesDesvinculados = 0;
+    let integrantesYaDesvinculados = 0;
+    for (const registro of registros) {
+      const claveMembresia = `${registro.grupoId}:${registro.usuarioId}`;
+      if (!membresiasPorClave.has(claveMembresia)) {
+        integrantesYaDesvinculados += 1;
+        continue;
+      }
+      integrantesDesvinculados += 1;
+      if (membresiasPorClave.get(claveMembresia)) {
+        responsablesAEliminar.set(
+          registro.grupoId,
+          (responsablesAEliminar.get(registro.grupoId) || 0) + 1,
+        );
+      }
+    }
+
+    for (const [grupoId, cantidad] of responsablesAEliminar) {
+      if ((responsablesPorGrupo.get(grupoId) || 0) - cantidad < 1) {
+        await conn.rollback();
+        return {
+          conflicto: `La operación dejaría al grupo "${gruposPorId.get(grupoId).nombre}" sin un responsable`,
+        };
+      }
+    }
+
+    for (const registro of registros) {
+      if (!membresiasPorClave.has(`${registro.grupoId}:${registro.usuarioId}`)) continue;
+      const [resultado] = await conn.execute(
+        'DELETE FROM grupo_integrantes WHERE grupo_id = ? AND usuario_id = ?',
+        [registro.grupoId, registro.usuarioId],
+      );
+      if (resultado.affectedRows !== 1) {
+        await conn.rollback();
+        return { conflicto: 'La pertenencia de algún usuario cambió después de validar' };
+      }
+    }
+
+    await conn.commit();
+    return { integrantesDesvinculados, integrantesYaDesvinculados };
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
+async function trasladarIntegrantes({ registros }) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const { grupoIds, grupos, usuarios, membresias } = await bloquearEstadoMasivo(conn, registros);
+    const gruposPorId = new Map(grupos.map((grupo) => [grupo.id, grupo]));
+    const usuariosPorId = new Map(usuarios.map((usuario) => [usuario.id, usuario]));
+    const membresiasPorClave = new Map(membresias.map((membresia) => [
+      `${membresia.grupo_id}:${membresia.usuario_id}`,
+      Boolean(membresia.es_responsable),
+    ]));
+
+    for (const registro of registros) {
+      const usuario = usuariosPorId.get(registro.usuarioId);
+      if (!validarGrupoBloqueado(gruposPorId, registro.grupoOrigenId, registro.grupoOrigen)
+        || !validarGrupoBloqueado(gruposPorId, registro.grupoDestinoId, registro.grupoDestino)
+        || !usuario
+        || usuario.email !== registro.email.toLowerCase()
+        || usuario.estado !== 'activo'
+        || (registro.tipoDestino === 'responsable' && usuario.rol === 'estudiante')) {
+        await conn.rollback();
+        return { conflicto: 'La información de algún grupo o usuario cambió después de validar' };
+      }
+      if (!membresiasPorClave.has(`${registro.grupoOrigenId}:${registro.usuarioId}`)) {
+        await conn.rollback();
+        return { conflicto: `El usuario "${registro.email}" ya no pertenece al grupo de origen` };
+      }
+    }
+
+    const responsablesPorGrupo = new Map();
+    for (const membresia of membresias) {
+      if (Number(membresia.es_responsable) === 1) {
+        responsablesPorGrupo.set(
+          membresia.grupo_id,
+          (responsablesPorGrupo.get(membresia.grupo_id) || 0) + 1,
+        );
+      }
+    }
+    const responsablesFinales = new Map(
+      grupoIds.map((grupoId) => [grupoId, responsablesPorGrupo.get(grupoId) || 0]),
+    );
+    let integrantesAgregados = 0;
+    let integrantesYaEnDestino = 0;
+    let responsablesPromovidos = 0;
+
+    for (const registro of registros) {
+      const membresiaOrigen = membresiasPorClave.get(
+        `${registro.grupoOrigenId}:${registro.usuarioId}`,
+      );
+      if (membresiaOrigen) {
+        responsablesFinales.set(
+          registro.grupoOrigenId,
+          responsablesFinales.get(registro.grupoOrigenId) - 1,
+        );
+      }
+
+      const claveDestino = `${registro.grupoDestinoId}:${registro.usuarioId}`;
+      if (!membresiasPorClave.has(claveDestino)) {
+        integrantesAgregados += 1;
+        if (registro.tipoDestino === 'responsable') {
+          responsablesFinales.set(
+            registro.grupoDestinoId,
+            responsablesFinales.get(registro.grupoDestinoId) + 1,
+          );
+        }
+      } else {
+        integrantesYaEnDestino += 1;
+        if (registro.tipoDestino === 'responsable' && !membresiasPorClave.get(claveDestino)) {
+          responsablesPromovidos += 1;
+          responsablesFinales.set(
+            registro.grupoDestinoId,
+            responsablesFinales.get(registro.grupoDestinoId) + 1,
+          );
+        }
+      }
+    }
+
+    for (const grupoId of grupoIds) {
+      if ((responsablesFinales.get(grupoId) || 0) < 1) {
+        await conn.rollback();
+        return {
+          conflicto: `La operación dejaría al grupo "${gruposPorId.get(grupoId).nombre}" sin un responsable`,
+        };
+      }
+    }
+
+    for (const registro of registros) {
+      const claveDestino = `${registro.grupoDestinoId}:${registro.usuarioId}`;
+      if (!membresiasPorClave.has(claveDestino)) {
+        await conn.execute(
+          `INSERT INTO grupo_integrantes (grupo_id, usuario_id, es_responsable)
+           VALUES (?, ?, ?)`,
+          [
+            registro.grupoDestinoId,
+            registro.usuarioId,
+            registro.tipoDestino === 'responsable' ? 1 : 0,
+          ],
+        );
+      } else if (registro.tipoDestino === 'responsable' && !membresiasPorClave.get(claveDestino)) {
+        await conn.execute(
+          `UPDATE grupo_integrantes SET es_responsable = 1
+            WHERE grupo_id = ? AND usuario_id = ?`,
+          [registro.grupoDestinoId, registro.usuarioId],
+        );
+      }
+
+      const [resultado] = await conn.execute(
+        'DELETE FROM grupo_integrantes WHERE grupo_id = ? AND usuario_id = ?',
+        [registro.grupoOrigenId, registro.usuarioId],
+      );
+      if (resultado.affectedRows !== 1) {
+        await conn.rollback();
+        return { conflicto: 'La pertenencia de algún usuario cambió después de validar' };
+      }
+    }
+
+    await conn.commit();
+    return {
+      integrantesTrasladados: registros.length,
+      integrantesAgregados,
+      integrantesYaEnDestino,
+      responsablesPromovidos,
+    };
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
 /**
  * Listado paginado de grupos activos.
  * @param soloDelUsuario  si viene un id, trae solo los grupos donde está esa persona
@@ -507,6 +970,14 @@ module.exports = {
   buscarIntegrantes,
   listarPersonas,
   listarUsuariosDisponibles,
+  buscarUsuariosPorEmails,
+  buscarGruposPorNombres,
+  buscarMembresias,
+  buscarGruposConResponsables,
+  buscarResponsablesPorGrupos,
+  importarGrupos,
+  desvincularIntegrantes,
+  trasladarIntegrantes,
   listar,
   listarMios,
   crear,

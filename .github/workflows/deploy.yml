@@ -32,6 +32,7 @@ jobs:
           rsync -a --delete --exclude .git --exclude .env --exclude node_modules --exclude uploads ./ ~/app/backend/
           cd ~/app/backend
           npm ci --omit=dev
+          bash migrate.sh
           pm2 describe tumonet-api > /dev/null && pm2 reload tumonet-api || pm2 start src/server.js --name tumonet-api
           pm2 save
           REMOTE
