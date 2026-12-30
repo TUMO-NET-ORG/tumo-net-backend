@@ -16,11 +16,26 @@ async function buscarDisciplina(disciplinaId) {
   return filas[0] ?? null;
 }
 
-async function listar({ pagina, limite, disciplina, estado, usuarioId, grupoId }) {
+// `comoModerador`: admin y superadmin ven el feed de cualquier grupo activo,
+// sin ser integrantes.
+async function listar({
+  pagina,
+  limite,
+  disciplina,
+  estado,
+  usuarioId,
+  grupoId,
+  comoModerador = false,
+}) {
   const condiciones = ['p.activo = ?'];
   const parametros = [estado === 'dadas_de_baja' ? 0 : 1];
 
-  if (grupoId) {
+  if (grupoId && comoModerador) {
+    condiciones.push(`p.grupo_id = ? AND EXISTS (
+      SELECT 1 FROM grupos g WHERE g.id = p.grupo_id AND g.activo = 1
+    )`);
+    parametros.push(grupoId);
+  } else if (grupoId) {
     condiciones.push(`p.grupo_id = ? AND EXISTS (
       SELECT 1 FROM grupo_integrantes gi
        JOIN grupos g ON g.id = gi.grupo_id AND g.activo = 1
@@ -222,6 +237,14 @@ async function puedeAccederGrupo(grupoId, usuarioId) {
        JOIN grupo_integrantes gi ON gi.grupo_id = g.id
       WHERE g.id = ? AND g.activo = 1 AND gi.usuario_id = ?`,
     [grupoId, usuarioId],
+  );
+  return filas.length > 0;
+}
+
+async function existeGrupoActivo(grupoId) {
+  const [filas] = await pool.execute(
+    'SELECT 1 FROM grupos WHERE id = ? AND activo = 1',
+    [grupoId],
   );
   return filas.length > 0;
 }
@@ -676,6 +699,7 @@ module.exports = {
   listar,
   verificarAccesoPublicacion,
   puedeAccederGrupo,
+  existeGrupoActivo,
   buscarImagenPorNombre,
   reaccionar,
   existePublicacionActiva,

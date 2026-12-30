@@ -102,6 +102,27 @@ describe('publicacionRepository feeds de grupo', () => {
     expect(parametros).toEqual([7, 1, 12, 7, 20, 0]);
   });
 
+  test('como moderador lista el feed de un grupo activo sin exigir pertenencia', async () => {
+    pool.query
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValueOnce([[{ total: 0 }]]);
+
+    await publicacionRepository.listar({
+      pagina: 1,
+      limite: 20,
+      estado: 'activas',
+      usuarioId: 7,
+      grupoId: 12,
+      comoModerador: true,
+    });
+
+    const [sql, parametros] = pool.query.mock.calls[0];
+    expect(sql).toContain('p.grupo_id = ?');
+    expect(sql).toContain('g.activo = 1');
+    expect(sql).not.toContain('gi.usuario_id');
+    expect(parametros).toEqual([7, 1, 12, 20, 0]);
+  });
+
   test('verifica pertenencia al grupo y excluye grupos inactivos', async () => {
     pool.execute.mockResolvedValue([[]]);
 

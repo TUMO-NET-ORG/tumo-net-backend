@@ -5,6 +5,10 @@ const AppError = require('../errors/AppError');
 const { detectarPalabras } = require('./filtroPalabras.service');
 const { ROLES_ADMINISTRADORES } = require('../utils/roles');
 
+function esModerador(usuarioActual) {
+  return ROLES_ADMINISTRADORES.includes(usuarioActual.rol);
+}
+
 /* CU04 (RF43): si el texto tiene palabras de la lista, se rechaza y se avisa cuáles.
  Usarla también al editar una publicación. */
 async function verificarSinPalabrasInapropiadas(texto, tipoContenido = 'La publicación') {
@@ -42,7 +46,16 @@ async function listarPublicaciones(datos, usuarioActual) {
     usuarioId: usuarioActual.id,
   };
   if (datos.grupo_id) {
-    if (!(await publicacionRepository.puedeAccederGrupo(datos.grupo_id, usuarioActual.id))) {
+    // Admin y superadmin ven y moderan el feed de cualquier grupo, aunque no sean
+    // integrantes. Publicar, comentar y reaccionar sigue siendo solo para integrantes.
+    if (esModerador(usuarioActual)) {
+      if (!(await publicacionRepository.existeGrupoActivo(datos.grupo_id))) {
+        throw new AppError(404, 'El grupo no existe', 'GRUPO_NO_ENCONTRADO');
+      }
+      filtros.comoModerador = true;
+    } else if (
+      !(await publicacionRepository.puedeAccederGrupo(datos.grupo_id, usuarioActual.id))
+    ) {
       throw new AppError(403, 'No formás parte de este grupo', 'SIN_PERMISO_GRUPO');
     }
     filtros.grupoId = datos.grupo_id;
@@ -69,6 +82,21 @@ async function verificarAccesoPublicacion(publicacionId, usuarioId) {
   }
 }
 
+// Para leer (comentarios, imágenes): admin y superadmin leen publicaciones de
+// cualquier grupo para moderarlas; el resto, solo de sus grupos.
+async function verificarLecturaPublicacion(publicacionId, usuarioActual) {
+  if (!esModerador(usuarioActual)) {
+    return verificarAccesoPublicacion(publicacionId, usuarioActual.id);
+  }
+  const acceso = await publicacionRepository.verificarAccesoPublicacion(
+    publicacionId,
+    usuarioActual.id,
+  );
+  if (!acceso) {
+    throw new AppError(404, 'La publicación no existe', 'PUBLICACION_NO_ENCONTRADA');
+  }
+}
+
 async function reaccionarPublicacion(publicacionId, tipo, usuarioId) {
   await verificarAccesoPublicacion(publicacionId, usuarioId);
   const reaccion = await publicacionRepository.reaccionar({
@@ -92,7 +120,7 @@ async function listarReaccionesPublicacion(publicacionId, usuarioActual) {
 }
 
 async function listarComentariosPublicacion(publicacionId, usuarioActual) {
-  await verificarAccesoPublicacion(publicacionId, usuarioActual.id);
+  await verificarLecturaPublicacion(publicacionId, usuarioActual);
   const existe = await publicacionRepository.existePublicacionActiva(publicacionId);
   if (!existe) {
     throw new AppError(404, 'La publicación no existe', 'PUBLICACION_NO_ENCONTRADA');
@@ -406,7 +434,7 @@ async function obtenerImagenPublicacion(nombreArchivo, usuarioActual) {
   if (!imagen.activo && !ROLES_ADMINISTRADORES.includes(usuarioActual.rol)) {
     throw new AppError(404, 'La imagen no existe', 'IMAGEN_NO_ENCONTRADA');
   }
-  await verificarAccesoPublicacion(imagen.publicacion_id, usuarioActual.id);
+  await verificarLecturaPublicacion(imagen.publicacion_id, usuarioActual);
   return imagen.nombre_archivo;
 }
 
