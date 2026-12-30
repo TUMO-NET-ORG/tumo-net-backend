@@ -6,7 +6,6 @@
 -- Solo para bases creadas ANTES de que esta tabla se agregara a
 -- "sql script.sql". Verificar con: SHOW TABLES LIKE 'palabras_inapropiadas';
 
-use tumo_net;
 
 create table palabras_inapropiadas (
   id int unsigned auto_increment primary key,

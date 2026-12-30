@@ -1,4 +1,4 @@
-use tumo_net;
+
 
 alter table comentarios_publicacion
   add column activo tinyint not null default 1,

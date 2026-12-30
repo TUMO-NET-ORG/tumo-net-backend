@@ -1,5 +1,3 @@
-use tumo_net;
-
 create table disciplinas (
   id int unsigned auto_increment primary key,
   codigo varchar(30) not null,

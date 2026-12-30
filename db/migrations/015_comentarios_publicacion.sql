@@ -1,4 +1,3 @@
-use tumo_net;
 
 create table comentarios_publicacion (
   id int unsigned auto_increment primary key,

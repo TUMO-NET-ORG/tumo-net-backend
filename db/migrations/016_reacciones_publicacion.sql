@@ -1,4 +1,4 @@
-use tumo_net;
+
 
 create table reacciones_publicacion (
   id int unsigned auto_increment primary key,
